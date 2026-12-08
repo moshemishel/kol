@@ -1,0 +1,8 @@
+.DS_Store
+# local work docs (not committed)
+docs/
+# audio never belongs in git
+*.m4a
+*.wav
+# build output (./build.sh)
+build/
