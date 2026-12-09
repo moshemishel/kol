@@ -23,7 +23,7 @@ enum ReadySound {
             let t = Double(i) / Double(rate)
             let env = min(1, t / 0.002) * exp(-t / decay)
             let v = partials.reduce(0.0) { $0 + $1.1 * sin(2 * .pi * pitch * $1.0 * t) }
-            let s = Int16(max(-1, min(1, Config.readySoundLevel * env * v)) * 32767)
+            let s = Int16(max(-1, min(1, Tuning.readySoundLevel * env * v)) * 32767)
             withUnsafeBytes(of: s.littleEndian) { pcm.append(contentsOf: $0) }
         }
         var d = Data()

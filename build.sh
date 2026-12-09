@@ -25,6 +25,7 @@ echo "→ checking"
 "$APP/Contents/MacOS/Kol" --selftest unit   # a failed check stops here, before anything is installed
 
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+cp -R "$ROOT"/Resources/*.lproj "$APP/Contents/Resources/"   # permission texts and the Services item, per Mac language
 
 if [[ ! -f "$BUILD/AppIcon.icns" ]]; then
   echo "→ drawing the icon"

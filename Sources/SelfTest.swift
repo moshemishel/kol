@@ -1,80 +1,68 @@
 import Foundation
 
-/// Developer check of the OpenAI side, without the microphone or the UI:
-///   Kol --selftest <audio-file>      transcribe a file (then clean it up if a trigger word is in it)
-///   Kol --selftest cleanup "<text>"  run only the layout cleanup on a text
-///   Kol --selftest instruct "<instruction and text>"          "פימו, …" with nothing selected
-///   Kol --selftest command "<instruction>" "<selected text>"   "פימו, …" on a selection
-///   Kol --selftest ownwords "<mic>" "<what the Mac played>"     listening: the user's instruction, without the echo
+/// Developer checks from a terminal, without the microphone:
 ///   Kol --selftest unit              the logic checks (no mic, network or screen) — build.sh runs them
-///   Kol --selftest snapshot <png> [saved|missing|error|full|keys|history]   render the settings window to an image
-///   Kol --selftest keys <png> [0|1|2] [dark]   render one tab of "מקשים והוראות"
-///   Kol --selftest setup <png> [list|mic-denied|ax|dl|key|key-error|try|tried|done|hello]   one screen of the wizard
-/// Prints the text it gets back — use it on test audio, not on private recordings.
-enum SelfTest {
+///   Kol --selftest snapshot|keys|setup <png> …   draw a window, a tab, a wizard screen or the pills (Snapshot.swift)
+/// Those two run on settings in memory: they never read or write the user's own, and leave no file behind.
+/// These call OpenAI with the saved key and PRINT the text they get back — use them on test audio, not private recordings:
+///   Kol --selftest <audio-file>      transcribe a file (then the spoken layout, if a command is in it)
+///   Kol --selftest cleanup "<text>"  only the spoken layout
+///   Kol --selftest instruct "<request and text>"         the wake word with nothing selected
+///   Kol --selftest command "<instruction>" "<selected>"  the wake word on a selection
+///   Kol --selftest ownwords "<mic>" "<what the Mac played>"   listening: the user's instruction, without the echo
+@MainActor enum SelfTest {
     static func run(_ args: [String]) -> Never {
-        Log.echo = true
-        if args.first == "unit" { exit(Checks.run() ? 0 : 1) }
-        if args.first == "snapshot", args.count >= 2 {
-            exit(SettingsWindow.snapshot(to: args[1], state: args.count > 2 ? args[2] : "missing") ? 0 : 1)
+        if args.first == "unit" {
+            Prefs.useScratch()
+            exit(Checks.run() ? 0 : 1)
         }
-        if args.first == "keys", args.count >= 2 {
-            exit(KeysSnapshot.render(to: args[1], tab: args.count > 2 ? Int(args[2]) ?? 0 : 0, dark: args.contains("dark")) ? 0 : 1)
-        }
-        if args.first == "setup", args.count >= 2 {
-            exit(SetupWindow.snapshot(to: args[1], state: args.count > 2 ? args[2] : "list") ? 0 : 1)
+        if let command = args.first, ["snapshot", "keys", "setup"].contains(command), args.count >= 2 {
+            Prefs.useScratch()
+            exit(Snapshot.run(command, Array(args.dropFirst())) ? 0 : 1)
         }
         guard let key = Keychain.apiKey() else { print("selftest: no API key in the Keychain"); exit(2) }
-
-        func clean(_ raw: String) {
-            let t0 = now()
-            guard OpenAI.needsCleanup(raw) else { print("cleanup: skipped (no trigger word)"); exit(0) }
-            OpenAI.cleanup(raw, key: key) { text, how in
-                print(String(format: "cleanup: %.2fs (%@)", now() - t0, how))
-                print("---\n\(text)\n---")
-                exit(0)
-            }
-        }
-
+        let ctx = Prompts.Context.current
         let t0 = now()
-        func show(_ label: String) -> (String, String) -> Void {
-            { text, how in
-                print(String(format: "%@: %.2fs (%@)", label, now() - t0, how))
-                print("---\n\(text)\n---")
-                exit(how == "ok" ? 0 : 1)
+
+        func ask(_ label: String, _ system: String, _ user: String, timeout: TimeInterval = Tuning.commandTimeout) {
+            OpenAIClient.chat(system: system, user: user, timeout: timeout, label: label, key: key) { reply in
+                switch reply {
+                case .text(let t):
+                    print(String(format: "%@: %.2fs", label, now() - t0))
+                    print("---\n\(label == "own words" ? Prompts.instruction(fromOwnWords: t) : t)\n---")
+                    exit(0)
+                case .failed: print("\(label): failed"); exit(1)
+                case .timedOut: print("\(label): timed out"); exit(1)
+                }
             }
         }
+        func layout(_ raw: String) {
+            guard SpokenCommands.said(in: raw, languages: ctx.languages) else { print("cleanup: skipped (no layout command)"); exit(0) }
+            ask("cleanup", Prompts.cleanup(ctx), Prompts.transcript(raw), timeout: Tuning.cleanupTimeout)
+        }
 
-        if args.count >= 2, args[0] == "instruct" {
-            OpenAI.instruct(args[1], key: key, done: show("instruct"))
-        } else if args.count >= 3, args[0] == "command" {
-            OpenAI.command(args[1], on: args[2], key: key, done: show("command"))
-        } else if args.count >= 3, args[0] == "ownwords" {   // the mic while listening: only the user's own words
-            OpenAI.ownWords(mic: args[1], mac: args[2], key: key) { own in
-                print(String(format: "own words: %.2fs", now() - t0))
-                print("---\n\(own)\n---")
-                exit(0)
-            }
-        } else if args.count >= 2, args[0] == "cleanup" {
-            clean(args[1])
-        } else if let path = args.first {
-            let t0 = now()
-            guard let audio = try? Data(contentsOf: URL(fileURLWithPath: path)) else { print("selftest: cannot read \(path)"); exit(2) }
+        switch (args.first, args.count) {
+        case ("instruct", 2...): ask("instruct", Prompts.instruct(ctx), Prompts.dictation(args[1]))
+        case ("command", 3...): ask("command", Prompts.command(ctx), Prompts.selection(args[2], instruction: args[1]))
+        case ("ownwords", 3...): ask("own words", Prompts.ownWords(ctx), Prompts.listening(mic: args[1], mac: args[2]))
+        case ("cleanup", 2...): layout(args[1])
+        case (let path?, _):
             let url = URL(fileURLWithPath: path)
-            OpenAI.transcribe(audio: audio, name: AudioFile.uploadName(url.pathExtension), key: key,
-                              seconds: AudioFile.seconds(url) ?? 0) { r in
+            guard let audio = try? Data(contentsOf: url) else { print("selftest: cannot read the file"); exit(2) }
+            OpenAIClient.transcribe(audio, uploadName: AudioFile.uploadName(url.pathExtension), seconds: AudioFile.seconds(url) ?? 0,
+                                    form: .current(), key: key) { r in
                 switch r {
                 case .failure(let e):
-                    print("stt error: \(e.short) | \(e.detail)")
+                    print("stt error: \(e.kind) | \(e.detail)")
                     exit(1)
                 case .success(let raw):
                     print(String(format: "stt: %.2fs", now() - t0))
                     print("raw: \(raw)")
-                    clean(raw)
+                    layout(raw)
                 }
             }
-        } else {
-            print("usage: Kol --selftest <audio-file> | Kol --selftest cleanup \"<text>\"")
+        default:
+            print("usage: Kol --selftest unit | <audio-file> | cleanup \"<text>\" | instruct … | command … | ownwords …")
             exit(64)
         }
         dispatchMain()

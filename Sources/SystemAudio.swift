@@ -1,45 +1,12 @@
 import AVFoundation
-import AppKit
 import CoreAudio
-
-/// Permission to record the Mac's audio. macOS has no public way to ask about it, so this uses the TCC
-/// framework's own calls (private, the same ones Apple's samples' community uses; fine for this local app, NOT for an
-/// App Store build). If they are missing, `.unknown` lets the start go ahead and macOS asks by itself.
-enum AudioCapturePermission {
-    enum Status { case granted, denied, unknown }
-    private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int
-    private typealias Request = @convention(c) (CFString, CFDictionary?, @escaping (Bool) -> Void) -> Void
-    private static let service = "kTCCServiceAudioCapture" as CFString
-    private static let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW)
-
-    static var status: Status {
-        guard let s = dlsym(tcc, "TCCAccessPreflight") else { return .unknown }
-        switch unsafeBitCast(s, to: Preflight.self)(service, nil) {
-        case 0: return .granted
-        case 1: return .denied
-        default: return .unknown
-        }
-    }
-
-    /// Shows macOS's own question (once). done(granted) on main.
-    static func request(_ done: @escaping (Bool) -> Void) {
-        guard let s = dlsym(tcc, "TCCAccessRequest") else { return done(true) }
-        unsafeBitCast(s, to: Request.self)(service, nil) { ok in DispatchQueue.main.async { done(ok) } }
-    }
-
-    /// System Settings › Privacy & Security › Screen & System Audio Recording.
-    static func openSettings() {
-        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(u)
-        }
-    }
-}
 
 /// What the Mac plays (every app but Kol), taken straight from the system: no microphone, no room noise, and the
 /// volume doesn't matter. A Core Audio process tap (macOS 14.2+) inside a private aggregate device, both made for
 /// one take and destroyed after it (a reused tap can keep delivering silence). It feeds a `Take`, like the mic.
-/// The first start makes macOS ask for permission to record the Mac's audio. A denied permission is not an error:
-/// the buffers are silent, so the take's `Loudness` says nothing was heard.
+/// The permission to record the Mac's audio is checked before the start (Permissions.swift). Were it denied anyway,
+/// the buffers would be silent, and the take's `Loudness` would say nothing was heard. The output device that clocks
+/// it going away (headphones unplugged) ends the take with what it has, like a mic change.
 final class SystemAudio {
     static var isAvailable: Bool { if #available(macOS 14.2, *) { return true } else { return false } }
 
@@ -52,16 +19,22 @@ final class SystemAudio {
     private var take: Take?
     private var format: AVAudioFormat?
     private var mono: AVAudioPCMBuffer?   // reused for a mix-down (the tap is mono, so usually not needed)
+    private var clock = AudioObjectID(kAudioObjectUnknown)     // the output device the aggregate runs on
+    private var aliveListener: AudioObjectPropertyListenerBlock?
+    private var onInterrupted: (() -> Void)?
 
     private let meter = LevelMeter()
     /// RMS of the latest buffer (0…1), for the pill's bars. Safe from any thread.
     var level: Float { meter.value }
 
-    /// onReady(ms): the first buffer arrived. onError: on main, nothing is left open.
-    func start(onReady: @escaping (Int) -> Void, onError: @escaping (String) -> Void) {
+    /// onReady(ms): the first buffer arrived. onError: nothing is left open. onInterrupted: the output device went
+    /// away; the caller ends the take. All three on main.
+    func start(onReady: @escaping (Int) -> Void, onError: @escaping (String) -> Void,
+               onInterrupted: @escaping () -> Void) {
         let t0 = DispatchTime.now().uptimeNanoseconds
         q.async {
             guard #available(macOS 14.2, *) else { return DispatchQueue.main.async { onError("needs macOS 14.2") } }
+            self.onInterrupted = onInterrupted
             do { try self.open(t0: t0, onReady: onReady) } catch {
                 self.close()
                 self.io.sync { _ = self.take?.finish(save: false); self.take = nil }
@@ -74,6 +47,7 @@ final class SystemAudio {
     /// done(nil) when cancelled or nothing was taken. Always called exactly once, on main.
     func stop(save: Bool, done: @escaping (TakeOutput?) -> Void) {
         q.async {
+            self.onInterrupted = nil
             self.close()
             self.meter.set(0)
             let out = self.io.sync { () -> TakeOutput? in
@@ -90,7 +64,7 @@ final class SystemAudio {
 
     @available(macOS 14.2, *)
     private func open(t0: UInt64, onReady: @escaping (Int) -> Void) throws {
-        let me = Self.processObject(getpid()).map { [$0] } ?? []   // Kol's own sounds stay out
+        let me = AudioHW.processObject(getpid()).map { [$0] } ?? []   // Kol's own sounds stay out
         let d = CATapDescription(monoGlobalTapButExcludeProcesses: me)
         d.name = "Kol"
         d.isPrivate = true
@@ -106,6 +80,7 @@ final class SystemAudio {
         else { throw AudioFailure(msg: "unexpected tap format") }
         let mix = fmt.channelCount == 1 && !fmt.isInterleaved ? nil : AVAudioPCMBuffer(pcmFormat: m, frameCapacity: 8192)
 
+        // the aggregate is clocked by the system-sounds output; the tap itself takes every process's sound, wherever it plays
         guard let dev = AudioHW.defaultOutput(kAudioHardwarePropertyDefaultSystemOutputDevice), let output = AudioHW.uid(dev)
         else { throw AudioFailure(msg: "no output device") }
         let desc: [String: Any] = [
@@ -119,6 +94,7 @@ final class SystemAudio {
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: d.uuid.uuidString]],
         ]
         try ok(AudioHardwareCreateAggregateDevice(desc as CFDictionary, &agg), "create the device")
+        watchAlive(dev)
 
         let take = try Take(rate: fmt.sampleRate, t0: t0, onFirst: onReady)
         io.sync { format = fmt; mono = mix; self.take = take }
@@ -148,10 +124,32 @@ final class SystemAudio {
         var ss: Float = 0
         for i in 0..<Int(out.frameLength) { ss += d[i] * d[i] }
         meter.set((ss / Float(out.frameLength)).squareRoot())
-        take.write(out, at: DispatchTime.now().uptimeNanoseconds)
+        take.write(out, at: DispatchTime.now().uptimeNanoseconds)   // this is the audio callback itself
+    }
+
+    /// The clock device going away (headphones unplugged) would stop the buffers without a word.
+    private func watchAlive(_ dev: AudioDeviceID) {
+        var addr = AudioHW.address(kAudioDevicePropertyDeviceIsAlive)
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.clockChanged() }
+        guard AudioObjectAddPropertyListenerBlock(dev, &addr, q, listener) == noErr else { return }
+        clock = dev
+        aliveListener = listener
+    }
+
+    private func clockChanged() {
+        guard clock != kAudioObjectUnknown, !AudioHW.isAlive(clock), let cb = onInterrupted else { return }
+        onInterrupted = nil
+        klog("mac sound: the output device went away")
+        DispatchQueue.main.async { cb() }
     }
 
     private func close() {
+        if let aliveListener, clock != kAudioObjectUnknown {
+            var addr = AudioHW.address(kAudioDevicePropertyDeviceIsAlive)
+            AudioObjectRemovePropertyListenerBlock(clock, &addr, q, aliveListener)
+        }
+        aliveListener = nil
+        clock = AudioObjectID(kAudioObjectUnknown)
         if let proc, agg != kAudioObjectUnknown {
             AudioDeviceStop(agg, proc)
             AudioDeviceDestroyIOProcID(agg, proc)
@@ -161,16 +159,5 @@ final class SystemAudio {
         agg = AudioObjectID(kAudioObjectUnknown)
         if tap != kAudioObjectUnknown, #available(macOS 14.2, *) { AudioHardwareDestroyProcessTap(tap) }
         tap = AudioObjectID(kAudioObjectUnknown)
-    }
-
-    /// Kol's own audio object (exists once Kol has played a sound), so the tap can leave it out.
-    private static func processObject(_ pid: pid_t) -> AudioObjectID? {
-        var p = pid
-        var obj = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        var addr = AudioHW.address(kAudioHardwarePropertyTranslatePIDToProcessObject)
-        let s = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr,
-                                           UInt32(MemoryLayout<pid_t>.size), &p, &size, &obj)
-        return s == noErr && obj != kAudioObjectUnknown ? obj : nil
     }
 }

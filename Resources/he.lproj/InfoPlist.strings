@@ -1,0 +1,4 @@
+/* What macOS shows when it asks for a permission, on a Mac whose language is Hebrew. */
+"NSMicrophoneUsageDescription" = "Kol מקליט רק בזמן שמחזיקים את ה־Option הימני, ושולח את ההקלטה לתמלול.";
+"NSAudioCaptureUsageDescription" = "Kol מתמלל את מה שהמחשב משמיע רק כשמבקשים: ה־Option הימני + ה־Command הימני.";
+"NSDownloadsFolderUsageDescription" = "Kol שם לב להודעה קולית שנשמרת בתיקיית ההורדות ומתמלל אותה. הוא לא פותח קבצים אחרים.";

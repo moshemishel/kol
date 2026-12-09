@@ -1,4 +1,4 @@
-// The background of the Kol.dmg window: soft colour, an arrow from Kol to Applications, and one line of text.
+// The background of the Kol.dmg window: soft orange, an arrow from Kol to Applications, and one line in English and Hebrew.
 //   swiftc -O -o build/make-dmg-bg tools/make-dmg-background.swift && build/make-dmg-bg <out.png> <scale>
 // The window is 920 × 440 points (Finder won't make a window with a tab bar narrower than about 920).
 // Kol's icon sits on the right (x 620), Applications on the left (x 300), both at y 200 from the top: a Hebrew reader drags from right to left. tools/make-dmg.sh places them there.
@@ -23,8 +23,8 @@ let top = { (y: CGFloat) in H - y }   // Finder counts from the top
 
 rgb(0xf5f5f7).setFill()
 NSRect(x: 0, y: 0, width: W, height: H).fill()
-// the soft patches of colour of Kol's hello screen
-for (hex, x, y, r) in [(0xcfe0ff, 140.0, 70.0, 320.0), (0xe4dcff, 420.0, 470.0, 340.0), (0xdcefff, 860.0, 50.0, 300.0), (0xffe6dc, 880.0, 440.0, 280.0)] {
+// soft patches of Kol's orange (Brand.swift), never the old blue-violet
+for (hex, x, y, r) in [(0xffe3d1, 140.0, 70.0, 320.0), (0xffeadc, 420.0, 470.0, 340.0), (0xfff0e6, 860.0, 50.0, 300.0), (0xffd9c2, 880.0, 440.0, 280.0)] {
     let g = NSGradient(starting: rgb(hex, 0.95), ending: rgb(hex, 0))!
     g.draw(fromCenter: NSPoint(x: x, y: top(y)), radius: 0, toCenter: NSPoint(x: x, y: top(y)), radius: r, options: [])
 }
@@ -44,26 +44,29 @@ head.lineWidth = 7
 head.lineCapStyle = .round
 head.lineJoinStyle = .round
 let shadow = NSShadow()
-shadow.shadowColor = rgb(0x2a2a6a, 0.18)
+shadow.shadowColor = rgb(0x7a2a0a, 0.18)
 shadow.shadowOffset = NSSize(width: 0, height: -4)
 shadow.shadowBlurRadius = 6
 NSGraphicsContext.saveGraphicsState()
 shadow.set()
-rgb(0x5b5be6).setStroke()
+rgb(0xff5a1f).setStroke()
 arrow.stroke()
 head.stroke()
 NSGraphicsContext.restoreGraphicsState()
 
 // the line under the icons
-let style = NSMutableParagraphStyle()
-style.alignment = .center
-style.baseWritingDirection = .rightToLeft
-func line(_ s: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight, color: NSColor) {
+func line(_ s: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight, color: NSColor, rtl: Bool = false) {
+    let style = NSMutableParagraphStyle()
+    style.alignment = .center
+    style.baseWritingDirection = rtl ? .rightToLeft : .leftToRight
     let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: style]
     NSAttributedString(string: s, attributes: a).draw(in: NSRect(x: 0, y: top(y) - size * 1.4, width: W, height: size * 1.6))
 }
-// one line, as dmg windows usually have; the setup and the macOS warning are explained when Kol opens
-line("גררו את \u{2066}Kol\u{2069} לתיקיית \u{2066}Applications\u{2069}", y: 326, size: 17, weight: .semibold, color: rgb(0x2b2140))
+// one line, as dmg windows usually have, in Kol's two languages; the setup and the macOS warning are explained when
+// Kol opens
+line("Drag Kol to Applications", y: 314, size: 17, weight: .semibold, color: rgb(0x1d1d1f))
+line("גוררים את \u{2066}Kol\u{2069} לתיקיית \u{2066}Applications\u{2069}", y: 344, size: 15, weight: .regular,
+     color: rgb(0x6e6e73), rtl: true)
 
 NSGraphicsContext.restoreGraphicsState()
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))

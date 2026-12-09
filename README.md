@@ -1,131 +1,79 @@
-# Kol — הכתבה קולית למק
+<div align="center">
 
-מחזיקים את ⌥ הימני, מדברים ומשחררים, והטקסט מודבק איפה שהסמן. בעברית, באנגלית, ובשתיהן באותו משפט.
+<img src="assets/icon.png" width="112" alt="">
 
-Kol היא אפליקציה קטנה לשורת התפריטים של המק, כתובה ב־Swift. התמלול נעשה ב־OpenAI, עם המפתח שלך.
-אין שרת באמצע, ואין מנוי: משלמים ל־OpenAI רק על מה שמשתמשים. לפי המחירון שלהם, שעת תמלול עולה 27 סנט.
+# Kol
 
-## מה צריך
+**Hold the right Option key, speak, let go. Your words appear wherever you're typing.**<br>
+In your languages, even several in one sentence.
 
-- מק עם שבב של אפל (M1 ומעלה), ו־macOS 14 ומעלה. תמלול של מה שהמחשב משמיע צריך macOS 14.2.
-- חשבון ב־OpenAI עם אשראי, ומפתח API. האשף בהפעלה הראשונה מסביר איך משיגים אותו.
+<a href="https://github.com/moshemishel/kol/releases/latest/download/Kol.dmg"><img src="https://img.shields.io/badge/Download-Kol.dmg-FF5A1F?style=for-the-badge&logo=apple&logoColor=white" alt="Download Kol.dmg"></a>
 
-## התקנה
+<img src="https://img.shields.io/badge/macOS-14%2B-1d1d1f?style=flat-square" alt=""> <img src="https://img.shields.io/badge/Apple_Silicon-M1%2B-1d1d1f?style=flat-square" alt=""> <img src="https://img.shields.io/badge/license-PolyForm_Strict-1d1d1f?style=flat-square" alt="">
 
-1. פותחים את `Kol.dmg`. בחלון שנפתח גוררים את Kol אל התיקייה Applications, לפי החץ.
-2. פותחים את Kol. בפעם הראשונה macOS מזהיר שהוא לא מכיר את המפתח שחתם עליה, כי היא לא מופצת דרך אפל.
-   סוגרים את האזהרה, ונכנסים להגדרות המערכת › „פרטיות ואבטחה”. למטה מופיע Kol, ולוחצים „פתיחה בכל זאת”.
-3. נפתח חלון „הגדרת Kol”, עם ארבעה שלבים, בערך 3 דקות:
-   - **מיקרופון**: אישור בחלון של macOS.
-   - **הדבקה באפליקציות**: מתג אחד בהגדרות המערכת › „נגישות”. הרשימה ממשיכה לבד.
-   - **הודעות קוליות**: אפשר לדלג.
-   - **מפתח OpenAI**: מדביקים, ו־Kol בודק אותו מול OpenAI לפני שהוא נשמר.
-4. מסך פתיחה, ניסיון ראשון בתוך החלון, וזהו. Kol יושב בשורת התפריטים למעלה, ליד השעון.
+<sub>[עברית](README.he.md)</sub>
 
-גרסה חדשה מותקנת באותה דרך, וההרשאות נשארות.
+<img src="assets/demo-en.gif" width="800" alt="Holding the right Option key, saying a sentence with filler words, and getting it pasted clean; then asking Pimo to make a message polite">
 
-## שימוש
+</div>
 
-### מקשים
+## What it does
 
-| מקש | פעולה |
-|---|---|
-| להחזיק ⌥ ימני | הקלטה. כשמשחררים, הטקסט מתומלל ומודבק |
-| ⌥ ימני פעמיים | הקלטה בלי ידיים. עוד לחיצה מסיימת |
-| ⌥ ימני + ⌘ ימני | תמלול של מה שהמחשב משמיע (הודעה, סרטון, שיחה), ישר מהמחשב. ⌥ ימני מסיים, והטקסט מוצג בכרטיס עם כפתור העתקה. בקשה (תרגום, סיכום…): אומרים תוך כדי „פימו, תסכם”. דיבור בלי „פימו” לא נחשב בקשה |
-| `Esc` או מחיקה (`⌫`) | ביטול ההקלטה. שום דבר לא נשלח. מקש אחר מבטל רק בחצי השנייה הראשונה; אחר כך הוא לא עושה כלום, וקיצורי ⌘ עובדים כרגיל |
+- **Accurate dictation** in any app, punctuated, without the "um"s.
+- **Your languages, mixed:** Kol picks them up from your Mac's keyboards and languages, and you can add more. Speak a language you can't type? Kol writes it.
+- **Pimo:** say "Pimo" (PEE-mo) and a request anywhere in the sentence, and it rewrites, translates or summarizes. Works on selected text too.
+- **What your Mac plays:** right Option + right Command, and a voice message or video turns into text. Say “Pimo, summarize it” while it plays, and that is done too.
+- **WhatsApp voice messages:** save one to Downloads and its text appears.
+- **No subscription:** runs on your own OpenAI key. An hour of speech costs about 27 cents.
 
-הכתבה קודמת: לוחצים עליה בעמוד ההיסטוריה, והיא מועתקת. הקלטה שלא נשלחה (אין רשת): הפס הכתום בראש החלון שולח אותה שוב.
+<p align="center">
+<img src="assets/window-en.png" width="400" alt="Kol's window: keys and instructions">
+<img src="assets/pimo-en.png" width="400" alt="Pimo: a request inside the dictation">
+</p>
 
-**פימו · עזרה חכמה** (שם מומצא, כדי שמשפט רגיל לא יהפוך לבקשה בטעות): אומרים „פימו” ובקשה, בכל מקום במשפט.
-- על מה שאמרת: "תשלח לי את הקובץ, פימו תנסח בנימוס" — התוצאה מודבקת.
-- על טקסט מסומן: מסמנים, מחזיקים ⌥ ימני ואומרים "פימו, תתרגם לאנגלית" — התוצאה מחליפה את הסימון.
-- פימו עושה כל בקשה; אלה רק דוגמאות. רק המילה לבד נחשבת ("לפימו" לא). הפסקה קצרה אחריה עוזרת לתמלול.
-**קיצורים קוליים**: אומרים ביטוי ששמרת בהגדרות ("החתימה שלי"), לבד, ומודבק הטקסט ששמרת. הטקסט נשמר רק במחשב.
+## Install
 
-**תמלול של קובץ שמע** (הודעה קולית ששמרת, כל הקלטה): ב-Finder, כפתור ימני על הקובץ › "פתיחה באמצעות" › Kol,
-או "שירותים" › "תמלול עם Kol". הטקסט מועתק. הוא לא מודבק ולא נכנס להיסטוריה. עד 25MB.
+1. Download [`Kol.dmg`](https://github.com/moshemishel/kol/releases/latest/download/Kol.dmg) and drag Kol to Applications.
+2. Open it. A three-minute setup walks you through permissions and your key.
 
-**הודעה קולית מוואטסאפ / טלגרם**: כפתור ימני על ההודעה › "שמירה בתיקייה 'הורדות'". אם אפליקציית הצ'אט מלפנים וההודעה
-עד 5 דקות, היא מתומללת לבד והטקסט מוצג בכרטיס עם כפתור העתקה (הלוח שלך לא משתנה). קובץ שמע אחר שמגיע להורדות: הכדור מציע,
-ולחיצה קצרה על ⌥ ימני מתמללת. בהגדרות: לא לתמלל / לתמלל / לתמלל ולהעביר לפח.
-הטקסט של הקלטה מוצג בכרטיס כהה מעל מקום הכדור, לקריאה. נסגר ב-Esc, ב-✕, או לבד אחרי זמן קריאה (לא כשהעכבר עליו).
+The first time, macOS shows a warning. That's expected, and it happens once:
 
-אומרים "שורה חדשה" / "פסקה חדשה" (או new line / new paragraph) כדי לרדת שורה,
-ו"מקף" / "קו תחתון" / "סלש" כדי לקבל `-` / `_` / `/`. מודל שפה מחליט אם זו פקודה או חלק מהמשפט.
+<details>
+<summary><b>Why macOS warns, and how to open Kol (30 seconds)</b></summary>
+<br>
 
-אין תפריט: לחיצה על האייקון בשורת התפריטים פותחת את החלון של Kol (לחיצה נוספת סוגרת).
-החלון נפתח בעמוד האחרון שראית. משהו שצריך תיקון (הרשאה, מפתח, הקלטה שלא נשלחה, שגיאה) מופיע בפס כתום בראש החלון. יש בו שלוש משבצות:
-**הגדרות** (מפתח OpenAI, שורה חדשה, בלי נקודה בסוף הודעות צ׳אט, צליל, קיצורים קוליים, הנמכת שמע, היסטוריה,
-הפעלה עם המחשב, מיקום הכדור, יציאה, ובסוף אבחון), **מקשים והוראות** (שלוש לשוניות: הקלטה, פימו, בתוך הכתבה),
-ו**היסטוריה** (מילים היום / השבוע / החודש / מההתחלה, ההכתבות של השבוע לפי ימים, ומחיקה).
+Apple charges $99 a year to vouch for an app, and Kol is a personal project that hasn't paid for it.
+The warning means macOS doesn't know the developer, not that it found a problem. All the code is right here to read.
 
-## פרטיות והמפתח
+1. Open Kol, and click "Done" in the warning.
+2. Open System Settings › Privacy & Security. Near the bottom it says Kol was blocked: click "Open Anyway".
+3. Confirm with your password or Touch ID.
 
-- המפתח נשמר רק ב־Keychain של המחשב, ונשלח רק ל־OpenAI. הוא לא מוצג שוב, ולא נכתב ללוג.
-- המיקרופון פתוח רק בזמן ההקלטה, ועוד 0.3 שניות אחרי השחרור כדי לא לחתוך את המילה האחרונה.
-- קובץ השמע נקרא לזיכרון ונמחק מהדיסק לפני השליחה. מהזיכרון הוא נמחק כשהתמלול מצליח.
-  אם השליחה נכשלה (גם אחרי ניסיון חוזר אוטומטי), ההקלטה נשארת בזיכרון בלבד עד 5 דקות, כדי שאפשר יהיה לשלוח אותה שוב מהחלון.
-- היסטוריה קצרה: הטקסט הסופי והשעה בלבד, שבוע אחרון ועד 100 הכתבות (מה שמגיע קודם).
-  נשמרת ב-`~/Library/Application Support/Kol/`, בתיקייה שרק המשתמש שלך יכול לקרוא, ומוחרגת מגיבויים.
-  בעמוד ההיסטוריה בחלון: שורה לכל הכתבה לפי ימים, ו"מחיקת כל ההיסטוריה". לחיצה על הכתבה מעתיקה אותה. מתג הכיבוי בהגדרות.
-- הלוג (`~/Library/Logs/Kol.log`) מכיל רק זמנים ושגיאות, אף פעם לא טקסט.
-- ה-clipboard חוזר למה שהיה בו אחרי ההדבקה.
+On macOS 14 you can also right-click Kol › Open. Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Kol.app`
 
-## בנייה מהקוד
+</details>
 
-1. Command Line Tools של אפל (`xcode-select --install`). אין צורך ב־Xcode.
-2. תעודת חתימה מקומית בשם `Kol Local Signing` ב־login keychain (פעם אחת). בזכותה ההרשאות נשמרות בין בנייה לבנייה.
-3. `./build.sh` מקמפל, מריץ את בדיקות הלוגיקה, חותם, מתקין ל־`/Applications/Kol.app` ומפעיל.
+<details>
+<summary><b>Privacy</b></summary>
+<br>
 
-| פקודה | מה היא עושה |
-|---|---|
-| `./build.sh --no-launch` | אותו דבר, בלי להפעיל |
-| `Kol --selftest unit` | בדיקות הלוגיקה, בלי מיקרופון, רשת או מסך |
-| `Kol --selftest snapshot <png>` | תמונה של חלון ההגדרות |
-| `Kol --selftest setup <png> <שלב>` | תמונה של מסך אחד באשף |
-| `open /Applications/Kol.app --args --setup` | פותח את האשף שוב (קודם יוצאים מ־Kol) |
-| `tools/make-dmg.sh` | מכין את `build/Kol.dmg` להפצה |
+- Your voice goes only to OpenAI, with your own key. No server in between.
+- The key is kept in your Mac's Keychain and never shown again. Other programs you run as your user could read it
+  there, so give Kol a key of its own, in an OpenAI project with a monthly spending limit.
+- Each recording is deleted once it's transcribed. History, if you keep it, is text only, from the last week, on this Mac only.
 
-`Kol` הוא הקובץ `build/Kol.app/Contents/MacOS/Kol`. הלוג: `~/Library/Logs/Kol.log`.
+</details>
 
-## מבנה
+<details>
+<summary><b>Build from source</b></summary>
+<br>
 
-| קובץ | תפקיד |
-|---|---|
-| `Sources/Config.swift` | הגדרות: מודלים, רמזי שפה, אוצר מילים (נשמר במחשב, ריק במחשב חדש), מילות טריגר לניקוי. וגם הלוג והמפתח |
-| `Sources/App.swift` | נקודת הפתיחה של האפליקציה |
-| `Sources/Controller.swift` | הרשאות, הגדרות, מיקרופון פתוח, והודעות בכדור |
-| `Sources/Dictation.swift` | מחזור החיים של הכתבה: מקש → הקלטה → תמלול → ניקוי → הדבקה |
-| `Sources/Insert.swift` | הכנסת הטקסט: האם יש שדה טקסט, רווח חכם, הדבקה ששומרת את ה-clipboard |
-| `Sources/Ducker.swift` | הנמכת השמע של המחשב בזמן הכתבה |
-| `Sources/Sound.swift` | צליל המרימבה של תחילת ההקלטה |
-| `Sources/Settings.swift` | החלון של Kol: פס המשבצות, ועמוד ההגדרות (מפתח OpenAI, כל המתגים, אבחון) |
-| `Sources/Setup.swift` | האשף של ההפעלה הראשונה: ארבעה שלבים, מסך פתיחה, ניסיון ראשון וסיום |
-| `Sources/Usage.swift` | מונה המילים (מספרים בלבד, בלי תוכן) |
-| `Sources/Snippets.swift` | קיצורים קוליים: ביטוי → טקסט שמור |
-| `Sources/Wake.swift` | "פימו": זיהוי השם בכל מקום בהכתבה |
-| `Sources/Checks.swift` | בדיקות לוגיקה שרצות בכל בנייה: `Kol --selftest unit` |
-| `Sources/Recorder.swift` | הקלטה מהמיקרופון (AVAudioEngine, נפתח בלחיצה ונסגר בסיום) |
-| `Sources/Listen.swift` | הקשבה למחשב: מה שהמחשב משמיע הוא הטקסט, מה שאתה אומר הוא ההוראה |
-| `Sources/SystemAudio.swift` | השמע שהמחשב משמיע, ישר מהמערכת (macOS 14.2 ומעלה) |
-| `Sources/Take.swift` | כותב הקלטה אחת לקובץ ומודד את העוצמה שלה, בלי קשר למקור הקול |
-| `Sources/OpenAI.swift` | תמלול, ניקוי שורות, והודעות שגיאה בעברית |
-| `Sources/Input.swift` | האזנה למקלדת |
-| `Sources/Pill.swift` | הכדור בתחתית המסך |
-| `Sources/MenuBar.swift` | האייקון בשורת התפריטים (לחיצה פותחת את החלון), והפס הכתום של מה שצריך תיקון |
-| `Sources/KeysView.swift` | „מקשים והוראות”: עמוד בחלון עם שלוש לשוניות, הקלטה / פימו / בתוך הכתבה |
-| `Sources/HistoryView.swift` | „היסטוריה”: עמוד בחלון, מונה מילים לארבע תקופות, ההכתבות לפי ימים, מחיקה |
-| `Sources/Brand.swift` | הצבע של Kol: כתום חזק עם שחור (בהיר יותר במצב כהה) |
-| `Sources/AudioFile.swift` | קובץ שמע מבחוץ: אילו סוגים נשלחים, באיזה שם, ומה האורך שלו |
-| `Sources/Card.swift` | הכרטיס שמציג את הטקסט של הקלטה שתומללה |
-| `Sources/Downloads.swift` | שם לב לקובץ שמע חדש בתיקיית ההורדות (רק שמות וגדלים) |
-| `Sources/SelfTest.swift` | בדיקה מהטרמינל בלי מיקרופון: `Kol --selftest <קובץ שמע>` |
+You need Apple's Command Line Tools (no Xcode). Run `./build.sh`: it builds, runs the checks and installs to Applications.
 
-## רישיון
+</details>
 
-הקוד פתוח לקריאה ולהורדה, לשימוש אישי ולא מסחרי בלבד, לפי [PolyForm Strict 1.0.0](LICENSE):
-מותר להוריד, לבנות ולהשתמש בשביל עצמך. אסור לשנות את הקוד, להפיץ אותו או להשתמש בו למטרה מסחרית.
-לא מקבלים שינויים מבחוץ (pull requests).
+## License and contributing
 
-*Source available for personal, noncommercial use under the PolyForm Strict License 1.0.0. No changes, redistribution or commercial use. Pull requests are not accepted.*
+Source available for personal, noncommercial use ([PolyForm Strict 1.0.0](LICENSE)). You may not distribute your own version or sell it.
+
+Found a bug or have an idea? [Open an issue](https://github.com/moshemishel/kol/issues/new). Want to fix it yourself? Send a pull request, and I'll decide what goes in. [How](CONTRIBUTING.md)

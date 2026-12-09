@@ -1,0 +1,4 @@
+/* What macOS shows when it asks for a permission (English, the base; the same as Info.plist). */
+"NSMicrophoneUsageDescription" = "Kol records only while you hold the right Option key, and sends the recording to be transcribed.";
+"NSAudioCaptureUsageDescription" = "Kol transcribes what your Mac plays only when asked: the right Option key + the right Command key.";
+"NSDownloadsFolderUsageDescription" = "Kol notices a voice message you saved to Downloads and transcribes it. It opens no other files.";

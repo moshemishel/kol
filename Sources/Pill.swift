@@ -1,13 +1,13 @@
 import Cocoa
 
-/// The small status pill — the app's only visual surface.
+/// The small status pill at the bottom of the screen: every piece of feedback, errors included, shows here.
 ///  • slides up softly when it appears, morphs its width when the text changes, sinks away when done
-///  • while recording, four bars follow your real voice level (flat bars = the mic hears nothing)
-///  • can be dragged anywhere: menu › "מיקום הכדור…"; the spot is saved (relative to the screen)
-/// Rule: every pill string starts with Hebrew (a Latin start flips the whole line to LTR).
-/// Ownership: hide(owner: job) only hides that job's pill, so a finishing older job never wipes
-/// the pill of a recording in progress.
-final class Pill: NSObject, NSWindowDelegate {
+///  • while recording, four bars follow the real voice level (flat bars = the mic hears nothing)
+///  • can be dragged anywhere (Settings › General › Pill position); the spot is saved relative to the screen
+/// The indicator sits on the leading side of the text, and the text reads in the UI's direction, whatever script it
+/// starts with. Ownership: hide(owner:) only hides that owner's pill, so a finishing older recording never wipes the
+/// pill of the one in progress.
+@MainActor final class Pill: NSObject, NSWindowDelegate {
     enum Kind { case warming, rec, locked, listen, busy, error, info }
 
     static let h: CGFloat = 34, padX: CGFloat = 14, dotR: CGFloat = 4.5, gap: CGFloat = 9
@@ -21,34 +21,34 @@ final class Pill: NSObject, NSWindowDelegate {
     static let orange = NSColor(srgbRed: 1.00, green: 0.62, blue: 0.18, alpha: 1)
     static let grey = NSColor(white: 0.6, alpha: 1)
 
+    /// The indicator of each kind: its colour, a breathing dot (period, depth) or the level bars.
     private struct Style {
         var color: NSColor
-        var text = ""
-        var pulse: Double? = nil
-        var depth: CGFloat = 0
-        var stroke: NSColor? = nil
+        var pulse: (period: Double, depth: CGFloat)? = nil
+        var stroke: NSColor? = nil      // nil: the usual faint line
         var meter = false
     }
 
     private static func style(_ k: Kind) -> Style {
         switch k {
-        case .warming: return Style(color: grey, text: "רגע…")              // mic not open yet: don't speak
-        case .rec:     return Style(color: red, text: "מקליט", pulse: 1.2, depth: 0.4, meter: true)
-        case .locked:  return Style(color: red, text: "מקליט · ⌥ ימני לסיום", pulse: 1.2, depth: 0.4, meter: true)
-        case .listen:  return Style(color: blue, text: "מקשיב למחשב · ⌥ ימני לסיום", pulse: 1.2, depth: 0.4, meter: true)
-        case .busy:    return Style(color: blue, text: "מתמלל…", pulse: 0.9, depth: 0.25)
-        case .error:   return Style(color: orange, stroke: orange.withAlphaComponent(0.55))
-        case .info:    return Style(color: grey)
+        case .warming: Style(color: grey)   // the mic isn't open yet: don't speak
+        case .rec, .locked: Style(color: red, pulse: (1.2, 0.4), meter: true)
+        case .listen: Style(color: blue, pulse: (1.2, 0.4), meter: true)
+        case .busy: Style(color: blue, pulse: (0.9, 0.25))
+        case .error: Style(color: orange, stroke: orange.withAlphaComponent(0.55))
+        case .info: Style(color: grey)
         }
     }
 
-    /// Current microphone level (RMS, 0…1) while recording; drives the bars.
+    /// The current level (RMS, 0…1) while recording; drives the bars.
     var levelSource: (() -> Float)?
 
     private var panel = NSPanel()
     private let view = PillView()
     private(set) var owner: AnyObject?
+    /// A show waiting to appear (a hold waits a moment, so a quick tap never flashes the pill), and what it will show.
     private var pending: DispatchWorkItem?
+    private var waiting: (kind: Kind, text: String, shown: (() -> Void)?)?
     private var autoHide: DispatchWorkItem?
     private var ticker: Timer?
     private var gen = 0
@@ -58,18 +58,14 @@ final class Pill: NSObject, NSWindowDelegate {
     private var placementIdle: DispatchWorkItem?
     private let placementOwner = NSObject()
 
-    /// A delayed show is waiting (hold mode waits 0.15s so a quick tap never flashes the pill).
-    var isPending: Bool { pending != nil }
-    var hasCustomPosition: Bool { UserDefaults.standard.object(forKey: "pillX") != nil }
-
     override init() {
         super.init()
         rebuildPanel()
     }
 
-    /// A fresh window, made each time the pill appears. A window reused for days got stuck in one Space
-    /// (seen 2026-12-03: listed in the desktop Space only, invisible over a full-screen app), while a new
-    /// window with these same settings was in every Space.
+    /// A fresh window, made each time the pill appears. A window reused for days got stuck in one Space (2026-12-03:
+    /// listed in the desktop Space only, invisible over a full-screen app), while a new one with the same settings was
+    /// in every Space.
     private func rebuildPanel() {
         let old = panel
         old.delegate = nil
@@ -100,13 +96,39 @@ final class Pill: NSObject, NSWindowDelegate {
 
     // MARK: - show / hide
 
-    func show(_ kind: Kind, text: String? = nil, owner: AnyObject?) {
+    /// after: it appears this late. A newer show for the owner already waiting replaces what will appear, not when.
+    /// shown: runs once it is on screen.
+    func show(_ kind: Kind, text: String, owner: AnyObject?, after delay: TimeInterval = 0, shown: (() -> Void)? = nil) {
+        if pending != nil, let owner, owner === self.owner {
+            waiting = (kind, text, shown)
+            return
+        }
+        guard delay <= 0 else {
+            cancelTimers()
+            self.owner = owner
+            waiting = (kind, text, shown)
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, let next = waiting else { return }
+                pending = nil
+                waiting = nil
+                present(next.kind, text: next.text, owner: owner)
+                next.shown?()
+            }
+            pending = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+            return
+        }
+        present(kind, text: text, owner: owner)
+        shown?()
+    }
+
+    private func present(_ kind: Kind, text: String, owner: AnyObject?) {
         cancelTimers()
         self.owner = owner
         gen += 1
         let st = Pill.style(kind)
         let meter = st.meter && levelSource != nil
-        view.configure(text: text ?? st.text, color: st.color, stroke: st.stroke ?? Pill.stroke, meter: meter)
+        view.configure(text: text, color: st.color, stroke: st.stroke ?? Pill.stroke, meter: meter)
         let target = targetFrame(width: max(view.contentWidth + 2 * Pill.padX, Pill.minW))
 
         if onScreen {   // already visible: morph to the new width (also cuts a running fade-out)
@@ -131,20 +153,7 @@ final class Pill: NSObject, NSWindowDelegate {
             }
         }
 
-        if meter { startMeter() } else if let period = st.pulse { startPulse(period, st.depth) }
-    }
-
-    /// Claims the pill now; shows it after `delay` with the kind computed at that moment.
-    func showAfter(_ delay: TimeInterval, owner: AnyObject, content: @escaping () -> (Kind, String?)) {
-        cancelTimers()
-        self.owner = owner
-        let w = DispatchWorkItem { [weak self] in
-            guard let self, self.owner === owner else { return }
-            let (kind, text) = content()
-            self.show(kind, text: text, owner: owner)
-        }
-        pending = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+        if meter { startMeter() } else if let p = st.pulse { startPulse(p.period, p.depth) }
     }
 
     func hideAfter(_ secs: TimeInterval, owner: AnyObject?) {
@@ -168,16 +177,18 @@ final class Pill: NSObject, NSWindowDelegate {
             panel.animator().setFrame(sink, display: true)
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            guard let self, self.gen == g else { return }   // a newer show() took over meanwhile
-            self.panel.orderOut(nil)
-            self.onScreen = false
+            MainActor.assumeIsolated {
+                guard let self, self.gen == g else { return }   // a newer show() took over meanwhile
+                self.panel.orderOut(nil)
+                self.onScreen = false
+            }
         })
     }
 
     // MARK: - position (draggable)
 
     func beginPlacement() {
-        show(.info, text: "לגרור למקום הרצוי · ↩ לסיום", owner: placementOwner)
+        show(.info, text: tr("Drag it where you like · Return to finish", "גוררים למקום הרצוי · \(ltr("Return")) לסיום"), owner: placementOwner)
         isPlacing = true
         panel.ignoresMouseEvents = false
         panel.isMovableByWindowBackground = true
@@ -192,15 +203,13 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.ignoresMouseEvents = true
         panel.isMovableByWindowBackground = false
         savePosition(snap: true)
-        show(.info, text: "המיקום נשמר", owner: nil)   // also glides into the snapped spot
+        show(.info, text: tr("Position saved", "המיקום נשמר"), owner: nil)   // also glides into the snapped spot
         hideAfter(1.2, owner: nil)
     }
 
     func resetPosition() {
-        UserDefaults.standard.removeObject(forKey: "pillX")
-        UserDefaults.standard.removeObject(forKey: "pillY")
-        UserDefaults.standard.removeObject(forKey: "pillTop")
-        show(.info, text: "הכדור חזר למקומו", owner: nil)
+        Prefs.shared.pillSpot = nil
+        show(.info, text: tr("The pill is back in its place", "הכדור חזר למקומו"), owner: nil)
         hideAfter(1.5, owner: nil)
     }
 
@@ -228,21 +237,19 @@ final class Pill: NSObject, NSWindowDelegate {
         var fx = Double((body.midX - vis.minX) / vis.width)
         if snap, abs(body.midX - vis.midX) < 24 { fx = 0.5 }
         let top = body.midY > full.midY
-        let d = UserDefaults.standard
-        d.set(min(max(fx, 0), 1), forKey: "pillX")
-        d.set(top, forKey: "pillTop")
-        d.set(Double(max(top ? full.maxY - body.maxY : body.minY - vis.minY, 0)), forKey: "pillY")
+        let y = top ? full.maxY - body.maxY : body.minY - vis.minY
+        Prefs.shared.pillSpot = .init(x: min(max(fx, 0), 1), y: Double(max(y, 0)), top: top)
     }
 
     private func targetFrame(width w: CGFloat) -> NSRect {
         let m = Pill.margin, h = Pill.h
-        let s = NSScreen.main ?? NSScreen.screens[0]
-        let vis = s.visibleFrame, full = s.frame
-        let d = UserDefaults.standard
-        let fx = d.object(forKey: "pillX") as? Double ?? 0.5
-        let dy = CGFloat(d.object(forKey: "pillY") as? Double ?? Double(Pill.bottom))
-        var y = d.bool(forKey: "pillTop") ? full.maxY - dy - h : vis.minY + dy
-        y = min(max(y, full.minY + 2), full.maxY - h - 2)      // anywhere on screen, the menu bar band included
+        guard let s = NSScreen.main ?? NSScreen.screens.first else { return .zero }   // no screen (lid closed, display asleep)
+        let vis = s.visibleFrame, full = s.frame      // full, not visible: the menu bar band is allowed
+        let spot = Prefs.shared.pillSpot
+        let fx = CGFloat(spot?.x ?? 0.5)
+        let dy = CGFloat(spot?.y ?? Double(Pill.bottom))
+        var y = spot?.top == true ? full.maxY - dy - h : vis.minY + dy
+        y = min(max(y, full.minY + 2), full.maxY - h - 2)
         var cx = min(max(vis.minX + vis.width * fx, full.minX + w / 2 + 4), full.maxX - w / 2 - 4)
 
         // the camera notch hides whatever is under it: slide sideways, out from under it
@@ -267,12 +274,13 @@ final class Pill: NSObject, NSWindowDelegate {
         }
     }
 
-    // MARK: - animation of the dot / bars
+    // MARK: - the dot and the bars
 
-    private func startPulse(_ period: Double, _ depth: CGFloat) {   // soft breathing dot
+    private func startPulse(_ period: Double, _ depth: CGFloat) {   // a soft breathing dot
         let t0 = now()
         ticker = makeTicker { [weak self] in
-            self?.view.dotAlpha = 1 - depth + depth * cos((now() - t0) * 2 * .pi / period)
+            let phase: Double = (now() - t0) * 2 * .pi / period
+            self?.view.dotAlpha = 1 - depth + depth * CGFloat(cos(phase))
         }
     }
 
@@ -280,101 +288,49 @@ final class Pill: NSObject, NSWindowDelegate {
         var shown: CGFloat = 0
         let t0 = now()
         ticker = makeTicker { [weak self] in
-            guard let self, let src = self.levelSource else { return }
-            shown = max(CGFloat(Pill.normalize(src())), shown * 0.82)
-            let t = now() - t0
-            self.view.bars = (0..<Pill.barCount).map { i in
-                shown * CGFloat(0.65 + 0.35 * sin(t * (7 + Double(i) * 2.3) + Double(i)))
-            }
+            guard let self, let src = levelSource else { return }
+            let level = CGFloat(Pill.normalize(src()))
+            shown = max(level, shown * 0.82)
+            view.bars = Pill.bars(level: shown, at: now() - t0)
         }
     }
 
-    private func makeTicker(_ tick: @escaping () -> Void) -> Timer {
-        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in tick() }
+    /// Each bar moves a little on its own: the level times a slow wave of its own speed.
+    private static func bars(level: CGFloat, at t: Double) -> [CGFloat] {
+        var out: [CGFloat] = []
+        for i in 0..<barCount {
+            let k = Double(i)
+            let wave: Double = sin(t * (7 + k * 2.3) + k)
+            out.append(level * CGFloat(0.65 + 0.35 * wave))
+        }
+        return out
+    }
+
+    private func makeTicker(_ tick: @escaping @MainActor () -> Void) -> Timer {
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
         RunLoop.main.add(t, forMode: .common)
         return t
     }
 
+    /// The pill as it looks, for the snapshots: a kind, its text, and the bars at a level.
+    static func preview(_ kind: Kind, text: String, level: CGFloat = 0.6) -> NSView {
+        let v = PillView()
+        let st = style(kind)
+        v.configure(text: text, color: st.color, stroke: st.stroke ?? stroke, meter: st.meter)
+        if st.meter { v.bars = bars(level: level, at: 1) }
+        v.frame = NSRect(x: 0, y: 0, width: max(v.contentWidth + 2 * padX, minW) + 2 * margin, height: h + 2 * margin)
+        return v
+    }
+
     /// RMS → 0…1 on a speech-friendly scale: -55 dB is silent, -15 dB is loud.
-    static func normalize(_ rms: Float) -> Float {
+    nonisolated static func normalize(_ rms: Float) -> Float {
         guard rms > 0 else { return 0 }
         return min(max((20 * log10(rms) + 55) / 40, 0), 1)
     }
 
     private func cancelTimers() {
-        pending?.cancel(); pending = nil
+        pending?.cancel(); pending = nil; waiting = nil
         autoHide?.cancel(); autoHide = nil
         ticker?.invalidate(); ticker = nil
-    }
-}
-
-/// Draws [text][gap][indicator] centred in a rounded dark pill; the indicator is a dot or level bars.
-private final class PillView: NSView {
-    private var text = ""
-    private var color = Pill.grey
-    private var stroke = Pill.stroke
-    private var meter = false
-    var dotAlpha: CGFloat = 1 { didSet { needsDisplay = true } }
-    var bars: [CGFloat] = [] { didSet { needsDisplay = true } }
-
-    private let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 14),
-        .foregroundColor: NSColor(white: 1, alpha: 0.95),
-    ]
-
-    private var textSize: NSSize { (text as NSString).size(withAttributes: attrs) }
-    private var indicatorWidth: CGFloat {
-        meter ? CGFloat(Pill.barCount) * Pill.barW + CGFloat(Pill.barCount - 1) * Pill.barGap : 2 * Pill.dotR
-    }
-    var contentWidth: CGFloat { ceil(textSize.width) + Pill.gap + indicatorWidth }
-
-    // placement mode: a press anywhere on the pill drags the whole window, even though Kol is not active
-    override var mouseDownCanMoveWindow: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    func configure(text: String, color: NSColor, stroke: NSColor, meter: Bool) {
-        self.text = text; self.color = color; self.stroke = stroke; self.meter = meter
-        dotAlpha = 1
-        bars = Array(repeating: 0, count: Pill.barCount)
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let m = Pill.margin, h = Pill.h
-        let r = NSRect(x: m, y: m, width: bounds.width - 2 * m, height: h)
-        let path = NSBezierPath(roundedRect: r, xRadius: h / 2, yRadius: h / 2)
-
-        NSGraphicsContext.saveGraphicsState()
-        let sh = NSShadow()
-        sh.shadowBlurRadius = 10
-        sh.shadowOffset = NSSize(width: 0, height: -2)
-        sh.shadowColor = NSColor(white: 0, alpha: 0.35)
-        sh.set()
-        Pill.bg.setFill()
-        path.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        stroke.setStroke()
-        path.lineWidth = 1
-        path.stroke()
-
-        let ts = textSize
-        let cw = contentWidth
-        let x0 = r.minX + (r.width - cw) / 2
-        let ix = x0 + cw - indicatorWidth            // the indicator sits on the right (leading in RTL)
-        if meter {
-            color.setFill()
-            for (i, b) in bars.enumerated() {
-                let bh = Pill.barMinH + (Pill.barMaxH - Pill.barMinH) * min(max(b, 0), 1)
-                let bx = ix + CGFloat(i) * (Pill.barW + Pill.barGap)
-                NSBezierPath(roundedRect: NSRect(x: bx, y: r.midY - bh / 2, width: Pill.barW, height: bh),
-                             xRadius: Pill.barW / 2, yRadius: Pill.barW / 2).fill()
-            }
-        } else {
-            let d = Pill.dotR
-            color.withAlphaComponent(dotAlpha).setFill()
-            NSBezierPath(ovalIn: NSRect(x: ix, y: r.midY - d, width: 2 * d, height: 2 * d)).fill()
-        }
-        (text as NSString).draw(at: NSPoint(x: x0, y: r.midY - ts.height / 2), withAttributes: attrs)
     }
 }

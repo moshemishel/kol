@@ -2,8 +2,9 @@ import Foundation
 
 /// The Downloads folder: says when a new audio file has finished arriving there (a voice message saved from a
 /// chat app, a recording downloaded in the browser). Only the top level, only files that appeared while Kol runs.
-/// It lists names and reads sizes; it never opens, moves or renames anything itself.
-final class DownloadsWatcher {
+/// It lists names and reads sizes; it never opens, moves or renames anything itself. Main only; the listing, which
+/// can be slow, runs on a background queue.
+@MainActor final class DownloadsWatcher {
     var onNew: ((URL) -> Void)?
     var onDenied: (() -> Void)?
 
@@ -20,10 +21,11 @@ final class DownloadsWatcher {
     func start() {
         guard source == nil, !starting else { return }
         starting = true
+        let dir = dir
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            let names = self.list()
+            let names = Self.list(dir)
             DispatchQueue.main.async {
+                guard let self else { return }
                 self.starting = false
                 guard let names else { klog("downloads: no access to the folder"); self.onDenied?(); return }
                 self.watch(names)
@@ -58,7 +60,7 @@ final class DownloadsWatcher {
         klog("downloads: watching for new audio files")
     }
 
-    private func list() -> Set<String>? {
+    nonisolated private static func list(_ dir: URL) -> Set<String>? {
         (try? FileManager.default.contentsOfDirectory(atPath: dir.path)).map(Set.init)
     }
 
@@ -72,8 +74,9 @@ final class DownloadsWatcher {
 
     /// The listing runs off the main thread (a full Downloads folder can hold thousands of files); the rest on main.
     private func rescan() {
+        let dir = dir
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let names = self?.list() else { return }
+            guard let names = Self.list(dir) else { return }
             DispatchQueue.main.async { self?.found(names) }
         }
     }
@@ -90,10 +93,10 @@ final class DownloadsWatcher {
         }
     }
 
-    /// A new audio file, made after Kol started watching. Not a folder (Safari's ".download"), not hidden, and not a
+    /// A new sound-only file (never a video), made after Kol started watching. Not a folder (Safari's ".download"), not hidden, and not a
     /// download still in progress (".crdownload", ".part": not audio extensions, so they never pass).
-    static func isCandidate(_ name: String, regular: Bool, created: Date?, since: Date) -> Bool {
-        guard regular, !name.hasPrefix("."), AudioFile.isAccepted(URL(fileURLWithPath: name)) else { return false }
+    nonisolated static func isCandidate(_ name: String, regular: Bool, created: Date?, since: Date) -> Bool {
+        guard regular, !name.hasPrefix("."), AudioFile.isVoiceMessage(URL(fileURLWithPath: name)) else { return false }
         guard let created else { return false }
         return created >= since.addingTimeInterval(-2)   // a file moved in from elsewhere keeps its old date
     }

@@ -2,20 +2,17 @@ import Foundation
 
 /// The last week of dictations, at most 100: the final text and the time. No audio, no app names.
 /// Stored in ~/Library/Application Support/Kol/ — the folder is readable by this user only (700)
-/// and excluded from backups, so a backup can never keep entries past their week.
-final class History {
+/// and excluded from backups, so a backup can never keep entries past their week. Main only; the file is written
+/// on a queue of its own.
+@MainActor final class History {
     struct Entry: Codable { let at: Date; let text: String }
 
     static let maxAge: TimeInterval = 7 * 24 * 3600
     static let maxCount = 100
 
-    /// Toggled from the menu; persisted.
-    static var enabled: Bool {
-        get { UserDefaults.standard.object(forKey: "history") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "history") }
-    }
-
     private(set) var entries: [Entry] = []   // newest first
+    /// An entry came or went (the window's page follows).
+    var onChange: () -> Void = {}
     private let url: URL
     private let q = DispatchQueue(label: "kol.history")   // file I/O off the main thread
 
@@ -34,14 +31,15 @@ final class History {
     }
 
     func add(_ text: String) {
-        guard History.enabled else { return }
+        guard Prefs.shared.keepHistory else { return }
         entries.insert(Entry(at: Date(), text: text), at: 0)
         trim()
         save()
+        onChange()
     }
 
     /// Entries grouped by calendar day, in the order they come (newest day first).
-    static func byDay(_ entries: [Entry], calendar: Calendar = .current) -> [(day: Date, entries: [Entry])] {
+    nonisolated static func byDay(_ entries: [Entry], calendar: Calendar = .current) -> [(day: Date, entries: [Entry])] {
         var out: [(day: Date, entries: [Entry])] = []
         for e in entries {
             let day = calendar.startOfDay(for: e.at)
@@ -53,6 +51,7 @@ final class History {
     func clear() {
         entries = []
         save()
+        onChange()
         klog("history cleared")
     }
 
@@ -60,7 +59,7 @@ final class History {
     func prune() {
         let before = entries.count
         trim()
-        if entries.count != before { save() }
+        if entries.count != before { save(); onChange() }
     }
 
     private func trim() {
@@ -86,7 +85,7 @@ final class History {
                 try enc.encode(snapshot).write(to: url, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             } catch {
-                klog("history save failed: \(error.localizedDescription)")
+                klog("history save failed: \((error as NSError).domain) \((error as NSError).code)")
             }
         }
     }

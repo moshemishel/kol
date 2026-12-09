@@ -9,6 +9,11 @@ enum AudioFile {
 
     static func isAccepted(_ url: URL) -> Bool { accepted.contains(url.pathExtension.lowercased()) }
 
+    /// What the Downloads watcher takes by itself: sound-only types. .mp4, .webm and .mpeg are usually videos, and a
+    /// saved video is never uploaded unasked (Open With and Services still take them: there the user chose the file).
+    static let voiceMessage: Set<String> = ["ogg", "oga", "opus", "mp3", "mpga", "m4a", "wav", "flac"]
+    static func isVoiceMessage(_ url: URL) -> Bool { voiceMessage.contains(url.pathExtension.lowercased()) }
+
     static func size(_ url: URL) -> Int { (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
 
     /// The name sent to OpenAI. Never the file's own name: it may hold a contact's name.
@@ -48,31 +53,28 @@ enum AudioFile {
 
     /// The last page's position (in samples) over the stream's rate. Opus always counts at 48 kHz and starts
     /// with a few samples to skip; Vorbis says its rate in its first header.
-    static func oggSeconds(_ d: Data) -> Double? {
-        let b = [UInt8](d)
+    static func oggSeconds(_ data: Data) -> Double? {
+        let b = Data(data)   // indices from 0
         func le(_ at: Int, _ n: Int) -> UInt64 {
             (0..<n).reduce(UInt64(0)) { $0 | UInt64(b[at + $1]) << (8 * UInt64($1)) }
         }
-        func find(_ s: String, within: Int) -> Int? {
-            let p = [UInt8](s.utf8)
-            guard b.count >= p.count else { return nil }
-            return (0...min(within, b.count - p.count)).first { i in (0..<p.count).allSatisfy { b[i + $0] == p[$0] } }
-        }
+        func header(_ tag: String) -> Int? { b.range(of: Data(tag.utf8), in: 0..<min(512, b.count))?.lowerBound }
+
         var rate = 0.0, skip = 0.0
-        if let i = find("OpusHead", within: 512), i + 12 <= b.count {
+        if let i = header("OpusHead"), i + 12 <= b.count {
             rate = 48_000
             skip = Double(le(i + 10, 2))
-        } else if let i = find("\u{01}vorbis", within: 512), i + 16 <= b.count {
+        } else if let i = header("\u{01}vorbis"), i + 16 <= b.count {
             rate = Double(le(i + 12, 4))
         }
-        guard rate > 0, b.count >= 27 else { return nil }
-        var i = b.count - 27
-        while i >= 0 {
-            if b[i] == 0x4F, b[i + 1] == 0x67, b[i + 2] == 0x67, b[i + 3] == 0x53 {   // "OggS"
-                let pos = le(i + 6, 8)
-                if pos != UInt64.max { return max(0, (Double(pos) - skip) / rate) }   // all ones: no position on this page
+        guard rate > 0 else { return nil }
+        var end = b.count
+        while let page = b.range(of: Data("OggS".utf8), options: .backwards, in: 0..<end) {
+            let i = page.lowerBound
+            if i + 14 <= b.count, case let pos = le(i + 6, 8), pos != UInt64.max {   // all ones: no position on this page
+                return max(0, (Double(pos) - skip) / rate)
             }
-            i -= 1
+            end = i
         }
         return nil
     }

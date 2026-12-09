@@ -1,4 +1,5 @@
-// Draws the 1024×1024 app icon: a dark rounded square with a white microphone and a red "recording" dot.
+// Draws the 1024×1024 app icon: a dark rounded square with a white microphone and Kol's orange dot (Brand.accent, the
+// owner's choice, 2026-12-09: red stays for recording and deleting).
 // usage: make-icon <out.png>   (build.sh turns it into AppIcon.icns)
 import AppKit
 
@@ -27,7 +28,7 @@ if let sym = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil
     }
     white.draw(in: NSRect(x: (s - sz.width) / 2, y: (s - sz.height) / 2 - 10, width: sz.width, height: sz.height))
 }
-NSColor(srgbRed: 1.00, green: 0.27, blue: 0.27, alpha: 1).setFill()
+NSColor(srgbRed: 1.00, green: 0x5A / 255.0, blue: 0x1F / 255.0, alpha: 1).setFill()   // #FF5A1F
 NSBezierPath(ovalIn: NSRect(x: 700, y: 700, width: 90, height: 90)).fill()
 
 NSGraphicsContext.restoreGraphicsState()

@@ -19,7 +19,12 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>he</string>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>he</string>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
@@ -94,7 +99,7 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>תמלול עם Kol</string>
+				<string>Transcribe with Kol</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>transcribeFiles</string>
@@ -114,10 +119,10 @@
 		</dict>
 	</array>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Kol שם לב להודעה קולית ששמרת בתיקיית ההורדות ומתמלל אותה. הוא לא פותח קבצים אחרים.</string>
+	<string>Kol notices a voice message you saved to Downloads and transcribes it. It opens no other files.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Kol מתמלל את מה שהמחשב משמיע רק כשביקשת: ⌥ ימני + ⌘ ימני.</string>
+	<string>Kol transcribes what your Mac plays only when asked: the right Option key + the right Command key.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Kol מקליט רק בזמן שמחזיקים ⌥ ימני, ושולח את ההקלטה לתמלול.</string>
+	<string>Kol records only while you hold the right Option key, and sends the recording to be transcribed.</string>
 </dict>
 </plist>
