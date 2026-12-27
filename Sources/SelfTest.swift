@@ -58,6 +58,7 @@ import Foundation
                 case .success(let raw):
                     print(String(format: "stt: %.2fs", now() - t0))
                     print("raw: \(raw)")
+                    print("digits: \(SpokenDigits.written(raw))")
                     layout(raw)
                 }
             }

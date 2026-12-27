@@ -42,6 +42,7 @@ enum PolishOutcome {
 /// if there is one); else a saved snippet; else the words, with spoken layout only when a layout command was said
 /// (the transcriber already punctuates: the model is not called otherwise). With the text model off (a setting),
 /// nothing here reaches it: snippets still work, everything else goes in as said.
+/// Digits read out in a row are written as digits (SpokenDigits, local) in the words, never in a snippet or a request's result.
 @MainActor enum Polish {
     /// What a dictation's words call for — decided before anything is sent.
     enum Plan: Equatable {
@@ -66,7 +67,7 @@ enum PolishOutcome {
         switch plan(raw, languages: ctx.languages, textModel: Prefs.shared.textModel) {
         case .wakeAlone: return done(.wakeMissed(.noRequest))
         case .snippet(let text): return done(.snippet(text))
-        case .asSaid(let why): return done(.words(raw, why))
+        case .asSaid(let why): return done(.words(SpokenDigits.written(raw), why))
         case .layout: return layout(raw, ctx, key, done)
         case .wake:
             working()
@@ -87,9 +88,9 @@ enum PolishOutcome {
         OpenAIClient.chat(system: Prompts.cleanup(ctx), user: Prompts.transcript(raw), timeout: Tuning.cleanupTimeout,
                           label: "cleanup", key: key) { reply in
             switch reply {
-            case .text(let t): done(.words(t, .done))
-            case .failed: done(.words(raw, .failed))       // the words as said: never lost to a slow model
-            case .timedOut: done(.words(raw, .timedOut))
+            case .text(let t): done(.words(SpokenDigits.written(t), .done))
+            case .failed: done(.words(SpokenDigits.written(raw), .failed))       // the words as said: never lost to a slow model
+            case .timedOut: done(.words(SpokenDigits.written(raw), .timedOut))
             }
         }
     }

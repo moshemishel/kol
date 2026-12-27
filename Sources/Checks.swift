@@ -13,6 +13,7 @@ import AVFoundation
 
     static func run() -> Bool {
         spokenCommands()
+        spokenDigits()
         wake()
         languages()
         transcriptionRequest()
@@ -51,6 +52,28 @@ import AVFoundation
         check("layout: Hebrew commands only with Hebrew", !said("שלום שורה חדשה", ["en", "fr"]))
         check("layout: English commands for everyone", said("hello new line there", ["fr", "en"]))
         check("layout: the ו rule is Hebrew's", !said("hello וnew line", ["en"]))
+    }
+
+    private static func spokenDigits() {
+        let cases: [(String, String)] = [
+            ("הקוד הוא ארבע שבע שתיים תשע.", "הקוד הוא 4729."),
+            ("הטלפון שלי הוא אפס חמש שתיים, שלוש ארבע חמש, שש שבע שמונה תשע.", "הטלפון שלי הוא 0523456789."),
+            ("אחת, שתיים, שלוש, ארבע, חמש.", "1, 2, 3, 4, 5."),
+            ("אחד, שתיים, שלושה, ארבע, חמש, שישה", "1, 2, 3, 4, 5, 6"),
+            ("אחד שתיים שלושה ארבע חמש שישה", "123456"),
+            ("אחד שניים שלושה ארבעה חמישה שישה שבעה שמונה תשעה", "123456789"),
+            ("אפס חמש שתיים", "052"),
+            ("אחת, 2, שלושה, 4", "1, 2, 3, 4"),
+            ("אחת, שתיים, שלוש, ארבע וחמישה ילדים", "1, 2, 3, 4 ו-5 ילדים"),
+            ("the code is Four seven two nine, ok", "the code is 4729, ok"),
+        ]
+        for (said, want) in cases { check("digits: \(said)", SpokenDigits.written(said) == want) }
+        for same in ["אחת ושתיים, נעלה לירושלים", "אחת שתיים שלוש, ניסיון", "אחד, שתיים, שלושה", "שתיים-שלוש דוגמאות טובות",
+                     "קניתי שלוש חולצות ושני זוגות", "שלוש ארבע חמש שנים", "אחת שתיים שלוש ארבע עשרה", "אחת, שתיים, שלוש, ארבע מאות",
+                     "שלוש נקודה אחת ארבע אחת חמש", "שש שבע שמונה תשע וחצי", "שלוש ארבע חמש ושש", "1, 2, 3, 4", "0523456789",
+                     "יש 3.5 שלוש ארבע חמש", "someone two three four", ""] {
+            check("digits: unchanged: \(same)", SpokenDigits.written(same) == same)
+        }
     }
 
     private static func wake() {
