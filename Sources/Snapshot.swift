@@ -3,13 +3,13 @@ import SwiftUI
 
 /// Draws Kol's windows, the pill and the card to a PNG without showing anything on screen, in either UI language.
 /// Made-up examples only: the settings come from a throwaway store, never the user's history, key or words.
-///   Kol --selftest snapshot <png> [saved|missing|error|full|keys|history|history-cost|history-empty|bilingual|pill] [en|he]
+///   Kol --selftest snapshot <png> [saved|missing|error|full|keys|history|history-cost|history-empty|history-playing|history-cancelled|bilingual|pill] [en|he]
 ///   Kol --selftest keys <png> [0|1|2] [dark] [off] [en|he]   (off: the text model switched off in Settings)
 ///   Kol --selftest setup <png> [list|mic-denied|ax|langs|dl|key|key-error|try|tried|done|hello] [en|he]
 ///   (snapshot … pill: every kind of pill, and the card. bilingual: the settings of someone who speaks English and
 ///   Hebrew.) Without en / he: the UI's language.
 @MainActor enum Snapshot {
-    static let windowStates = ["saved", "missing", "error", "full", "keys", "history", "history-cost", "history-empty", "bilingual"]
+    static let windowStates = ["saved", "missing", "error", "full", "keys", "history", "history-cost", "history-empty", "history-playing", "history-cancelled", "bilingual"]
     static let setupStates = ["list", "mic-denied", "ax", "langs", "dl", "key", "key-error", "try", "tried", "done", "hello"]
 
     struct Scene {
@@ -122,6 +122,7 @@ import SwiftUI
             prefs.historyShowsCost = state == "history-cost"
             let now = Date()
             model.history = example.history.map { History.Entry(at: now.addingTimeInterval(-$0.hoursAgo * 3600), text: $0.text) }
+            model.history[1].fromMac = true
             // made-up counts: [words, seconds spoken, dictations] per day — this week, this month, months ago
             let day = DateFormatter()
             day.locale = Locale(identifier: "en_US_POSIX")
@@ -131,6 +132,12 @@ import SwiftUI
                                ago(6): [2_900, 1_200, 70], ago(70): [9_800, 4_100, 260]]
             // seconds billed: the dictations, and some voice messages and listening on top
             prefs.transcribedDays = [ago(0): 610, ago(1): 1_340, ago(2): 760, ago(6): 1_900, ago(70): 5_200]
+        }
+        // the last recording: above the texts, and alone (no texts) while it plays
+        if state == "history" { model.lastRecording = LastRecording.Info(at: Date().addingTimeInterval(-0.3 * 3600), seconds: 12) }
+        if state == "history-cancelled" { model.lastRecording = LastRecording.Info(at: Date(), seconds: 128, waits: true) }
+        if state == "history-playing" {
+            model.lastRecording = LastRecording.Info(at: Date(), seconds: 754, playingSince: Date().addingTimeInterval(-300))
         }
         let height = state == "full" ? 2400 : MainView.pageHeight
         return Scene(content: .swiftUI(AnyView(MainView(model: model, height: height)), size: nil))
@@ -173,8 +180,9 @@ import SwiftUI
         var views: [NSView] = shown.map { Pill.preview($0.kind, text: $0.text) }
         views.append(Pill.preview(.info, text: Notice.noTextField.text))
         views.append(Pill.preview(.error, text: Failure.api(.offline, resend: true).text))
-        views.append(Card().makeView(example.card, title: CardTitle(fromMac: false, seconds: 26, note: nil).text, copied: false,
-                                     width: Card.width, maxTextHeight: 300))
+        for (title, copied) in [(CardTitle.file(seconds: 26), false), (.notPasted, true), (.maybePasted, true)] {
+            views.append(Card().makeView(example.card, title: title, copied: copied, width: Card.width, maxTextHeight: 300))
+        }
         let width = views.map(\.frame.width).max() ?? 0
         let desk = NSView(frame: NSRect(x: 0, y: 0, width: width + 40, height: views.reduce(20) { $0 + $1.frame.height + 4 }))
         desk.wantsLayer = true

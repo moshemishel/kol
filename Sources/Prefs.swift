@@ -45,7 +45,7 @@ final class Prefs: ObservableObject {
     var readySound: Bool { get { bool("readySound", true) } set { set(newValue, "readySound") } }
     /// The Mac's sound (music, videos) goes down while dictating.
     var lowerVolume: Bool { get { bool("duck", true) } set { set(newValue, "duck") } }
-    /// Dictations are kept for a week (History.swift).
+    /// Dictations and what the Mac played are kept for a week (History.swift).
     var keepHistory: Bool { get { bool("history", true) } set { set(newValue, "history") } }
 
     /// The personal dictionary: words the transcriber should spell as written. Empty on a new Mac.

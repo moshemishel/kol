@@ -8,15 +8,16 @@ struct Recording: Equatable {
     let uploadName: String     // "audio.m4a" / "audio.ogg": it tells OpenAI the type; never the user's file name
     let seconds: Double
     let origin: Origin
+    var at = Date()            // when it was recorded (the release): its time in the history, whenever its answer comes
 
     /// Where it came from decides what its words do — in one place, so a resend does the same.
     enum Origin {
         case mic                             // a dictation: wake word / snippets / layout, pasted at the caret
         case file(auto: Bool, trash: URL?)   // an audio file: the words as said, read in the card, never pasted,
-                                             // not in the history. auto: Kol noticed it itself → a copy button
-                                             // (otherwise copied). trash: the user's choice to bin it once it is text.
-        case mac(voice: [Recording])         // what the Mac played, read in the card; voice: the user's own words
-                                             // meanwhile, an instruction only if they say the wake word
+                                             // not in the history. auto: Kol noticed it itself → not copied
+                                             // (the card has a button). trash: the user's choice to bin it once it is text.
+        case mac(voice: [Recording])         // what the Mac played, read in the card and kept in the history;
+                                             // voice: the user's own words meanwhile, an instruction only if they say the wake word
 
         var isMac: Bool { if case .mac = self { true } else { false } }
         /// A text to read: auto → not copied (the card has a button); trash → that file goes once it is text.
@@ -52,6 +53,7 @@ struct Recording: Equatable {
         case closing(readyMs: Int?, ending: Ending)   // the take stopped growing; its tail is written, then judged
         case sending(Recording)                       // on its way to the transcriber
         case polishing                                // the text model works on the words
+        case waiting                                  // the words are ready: older dictations go in first
         case finished
         case gaveUp                                   // no answer in time: a late one is copied, never pasted
     }
@@ -63,6 +65,8 @@ struct Recording: Equatable {
     /// The audio's length, for the log, the counter and the card.
     private(set) var seconds = 0.0
     private var watchdog: DispatchWorkItem?
+    /// Runs once, when the session is over, however it ended (its place in the delivery line is given up here).
+    var onOver: (() -> Void)?
 
     /// A take: it starts opening its device at `t` (the key's press).
     init(_ kind: Kind, at t: Double = now()) {
@@ -88,6 +92,13 @@ struct Recording: Equatable {
     }
     var isOver: Bool { phase == .finished || phase == .gaveUp }
     var gaveUp: Bool { phase == .gaveUp }
+    /// Recorded, and its text has yet to go in.
+    var isOnItsWay: Bool {
+        switch phase {
+        case .sending, .polishing, .waiting: true
+        default: false
+        }
+    }
     /// The user was told to talk (the pill turned red): a cancel from here on says "cancelled".
     var wasTold: Bool { if case .recording = phase { true } else { false } }
 
@@ -105,6 +116,8 @@ struct Recording: Equatable {
 
     /// From the press to the release.
     var duration: Double { (stoppedAt ?? now()) - startedAt }
+    /// The release, on the calendar's clock: a recording's time in the history.
+    var releasedAt: Date { Date(timeIntervalSinceNow: (stoppedAt ?? now()) - now()) }
 
     // MARK: - moves
 
@@ -135,16 +148,31 @@ struct Recording: Equatable {
     func sending(_ rec: Recording) { if !isOver { phase = .sending(rec) } }
     func polishing() { if !isOver { phase = .polishing } }
 
-    func end() {
-        watchdog?.cancel()
-        watchdog = nil
-        if !isOver { phase = .finished }
+    /// The words are ready, and wait for their turn. No watchdog from here: nothing more is asked of anyone, and the
+    /// dictations in front have their own.
+    func waitForTurn() {
+        guard !isOver else { return }
+        disarm()
+        phase = .waiting
     }
 
+    func end() { finish(.finished) }
+
     /// The watchdog: no answer in time. A late answer is still copied, never pasted.
-    func giveUp() {
+    func giveUp() { finish(.gaveUp) }
+
+    private func finish(_ last: Phase) {
+        disarm()
+        guard !isOver else { return }
+        phase = last
+        let tell = onOver
+        onOver = nil
+        tell?()
+    }
+
+    private func disarm() {
+        watchdog?.cancel()
         watchdog = nil
-        phase = .gaveUp
     }
 
     func arm(after seconds: TimeInterval, _ fire: @escaping () -> Void) {
@@ -229,7 +257,8 @@ struct Recording: Equatable {
             return nil
         }
         notices.progress(.transcribing(after: s.ending ?? .asked, mac: s.kind == .listen), for: s)
-        return Recording(data: data, uploadName: out.uploadName, seconds: s.seconds, origin: origin)
+        return Recording(data: data, uploadName: out.uploadName, seconds: s.seconds, origin: origin,
+                         at: s.releasedAt)
     }
 }
 
@@ -259,6 +288,8 @@ struct AnswerLedger {
     private let unsent: Unsent
     private var ledger = AnswerLedger()
     var openKeyPlace: () -> Void = {}
+    /// A recording could not be sent and waits for the user (true), or it is on its way / its answer came (false).
+    var onWaits: (_ id: UUID, _ waits: Bool) -> Void = { _, _ in }
 
     init(notices: Notices, unsent: Unsent) {
         self.notices = notices
@@ -276,11 +307,12 @@ struct AnswerLedger {
     func send(_ rec: Recording, for s: Session, tries: Int = 0,
               text: @escaping (_ raw: String, _ stt: Double, _ key: String) -> Void) {
         guard let key = Keychain.apiKey() else {
-            unsent.keep(rec)   // once the key is saved, the window's bar sends it
+            keep(rec)   // once the key is saved, the window's bar sends it
             fail(s, .noKey, "Keychain item '\(Keychain.service)' not found")
             return openKeyPlace()
         }
         s.sending(rec)
+        onWaits(rec.id, false)
         let t0 = now()
         OpenAIClient.transcribe(rec.data, uploadName: rec.uploadName, seconds: rec.seconds, form: .current(), key: key) {
             [weak self] result in
@@ -296,7 +328,7 @@ struct AnswerLedger {
                     }
                     return
                 }
-                unsent.keep(rec)
+                keep(rec)
                 fail(s, .api(e.kind, resend: true), e.detail)
             case .success(let t):
                 guard ledger.first(rec.id) else {
@@ -306,6 +338,7 @@ struct AnswerLedger {
                     return
                 }
                 unsent.resolved(rec.id)   // it made it: it is no longer waiting to be sent
+                onWaits(rec.id, false)
                 let raw = t.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !raw.isEmpty else {
                     klog(String(format: "stt returned no text (%.2fs)", stt))
@@ -322,7 +355,7 @@ struct AnswerLedger {
         s.arm(after: seconds) { [weak self, weak s] in
             guard let self, let s, !s.isOver else { return }
             let stage = s.phase
-            if let r = s.inFlight { unsent.keep(r) }
+            if let r = s.inFlight { keep(r) }
             s.giveUp()
             let f: Failure = switch stage {
             case .opening, .ready, .recording, .closing: s.kind == .listen ? .listenFailed : .micNoResponse
@@ -331,6 +364,11 @@ struct AnswerLedger {
             }
             notices.fail(f, detail: "watchdog: no result in time (stage: \(stage.logName))")
         }
+    }
+
+    private func keep(_ rec: Recording) {
+        unsent.keep(rec)
+        onWaits(rec.id, true)
     }
 
     func fail(_ s: Session, _ f: Failure, _ detail: String) {
@@ -350,6 +388,7 @@ extension Session.Phase {
         case .closing: "closing"
         case .sending: "sending"
         case .polishing: "polishing"
+        case .waiting: "waiting"
         case .finished: "finished"
         case .gaveUp: "gave up"
         }
@@ -359,11 +398,13 @@ extension Session.Phase {
 /// The last recording that could not be sent, in RAM only, for 5 minutes: the window's warning bar sends it again.
 @MainActor final class Unsent {
     private(set) var recording: Recording?
+    private var keptAt = 0.0
     var onChange: (() -> Void)?
     private var expiry: DispatchWorkItem?
 
     func keep(_ r: Recording) {
         recording = r
+        keptAt = now()
         expiry?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.recording != nil else { return }
@@ -383,6 +424,9 @@ extension Session.Phase {
         recording = nil
         onChange?()
     }
+
+    /// The user went on to dictate after it failed: it is no longer what they want.
+    func drop(keptBefore t: Double) { if keptAt < t { drop() } }
 
     /// That recording made it after all (a late answer): it is no longer waiting.
     func resolved(_ id: UUID) { if recording?.id == id { drop() } }

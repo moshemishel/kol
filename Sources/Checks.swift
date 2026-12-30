@@ -25,8 +25,11 @@ import AVFoundation
         paste()
         selection()
         session()
+        delivery()
+        history()
         prefs()
         audio()
+        lastRecording()
         files()
         ui()
         print(failed == 0 ? "unit: all \(total) checks passed" : "unit: \(failed) of \(total) checks FAILED")
@@ -168,18 +171,22 @@ import AVFoundation
     private static func notices() {
         let notices: [Notice] = [.ready, .cancelled, .noSpeech, .micWokeUp, .macNotReady, .tooShort, .recordingTooLong,
                                  .nothingPlayed, .macTooQuiet, .noTextField, .copied, .resentCopied, .lateResultCopied,
-                                 .historyCleared, .onlyAudioFiles, .fileTooBig, .needsNewerMacOS, .offer(seconds: 440),
+                                 .historyCleared, .recordingDeleted, .onlyAudioFiles, .fileTooBig, .needsNewerMacOS, .offer(seconds: 440),
                                  .offer(seconds: nil), .wakeNoRequest, .wakeSelectionTooLong, .wakeFailed(onSelection: true),
                                  .wakeFailed(onSelection: false)]
         let failures: [Failure] = [.micPermission, .accessibility, .noKey, .micUnavailable, .micNoResponse, .recordingNotSaved,
-                                   .keyboard, .downloadsDenied, .launchAtLogin, .cantReadFile,
+                                   .keyboard, .downloadsDenied, .launchAtLogin, .cantReadFile, .cantPlay,
                                    .systemAudioDenied(openingSettings: true), .systemAudioDenied(openingSettings: false),
                                    .listenFailed, .noAnswer(resend: true), .noAnswer(resend: false)]
             + [APIError.Kind.offline, .timedOut, .network, .server, .badKey, .forbidden, .noModelAccess, .noCredit, .rateLimited,
                .tooLarge, .rejected, .unexpected, .http(418)].map { Failure.api($0, resend: true) }
         let progress: [Progress] = [.opening, .recording, .handsFree, .listening, .transcribing, .transcribingFile, .wakeWorking,
                                     .micChanged, .outputChanged, .timeLimit]
-        let cards = [CardTitle(fromMac: true, seconds: 26, note: .asInstructed), CardTitle(fromMac: false, seconds: 3, note: .instructionFailed)]
+        let cards: [CardTitle] = [.file(seconds: 26), .mac(seconds: 26, note: nil), .mac(seconds: 3, note: .asInstructed),
+                                  .mac(seconds: 3, note: .instructionFailed), .notPasted, .maybePasted]
+        check("card: a dictation without a field covers only its like", cards.map { CardTitle.notPasted.mayCover($0) } == [false, false, false, false, true, true]
+              && CardTitle.maybePasted.mayCover(nil))
+        check("card: a file or the Mac covers anything", cards.dropLast(2).allSatisfy { new in cards.allSatisfy { new.mayCover($0) } })
         // A Warning words itself when it is made, so make them inside each language.
         func warnings() -> [Warning] { [.micPermission {}, .accessibility {}, .noKey {}, .unsent {}] }
         func texts() -> [String] {
@@ -261,7 +268,8 @@ import AVFoundation
         check("gesture: another modifier later doesn't", modifier(&g, 56, 0x20002, 1) == [] && g.mode == .holding(since: 0))
         g = G()
         check("gesture: keys pass when idle", key(&g, 0, 1, flags: 0) == (.pass, []) && key(&g, KeyCode.esc, 1, flags: 0) == (.pass, []))
-        check("gesture: Esc closes the card", key(&g, KeyCode.esc, 1, flags: 0, .init(cardShown: true)) == (.swallow, [.closeCard]))
+        check("gesture: Esc closes the card", key(&g, KeyCode.esc, 1, flags: 0, .init(card: .asked)) == (.swallow, [.closeCard]))
+        check("gesture: Esc closes an unasked card and still reaches the app", key(&g, KeyCode.esc, 1, flags: 0, .init(card: .unasked)) == (.pass, [.closeCard]))
         check("gesture: Return ends the pill's placement",
               key(&g, KeyCode.ret, 1, flags: 0, .init(placing: true)) == (.swallow, [.endPlacement])
               && key(&g, 0, 1, flags: 0, .init(placing: true)) == (.pass, []))
@@ -320,13 +328,17 @@ import AVFoundation
               && Spacing.withoutFinalPeriod("ٹھیک ہے۔") == "ٹھیک ہے")
         check("chat: WhatsApp is a chat", Tuning.chatApps.contains("net.whatsapp.WhatsApp"))
 
-        check("target: text area", Target.classify(role: "AXTextArea", hasCaret: false, finder: false) == .text)
-        check("target: a caret wins", Target.classify(role: "AXGroup", hasCaret: true, finder: false) == .text)
-        check("target: button", Target.classify(role: "AXButton", hasCaret: false, finder: false) == .notText)
-        check("target: unclear → paste", Target.classify(role: "AXGroup", hasCaret: false, finder: false) == .unknown)
-        check("target: web page → paste", Target.classify(role: "AXWebArea", hasCaret: false, finder: false) == .unknown)
-        check("target: Finder desktop", Target.classify(role: "AXScrollArea", hasCaret: false, finder: true) == .notText)
-        check("target: Finder rename", Target.classify(role: "AXTextField", hasCaret: true, finder: true) == .text)
+        check("target: text area", Target.classify(role: "AXTextArea", editable: false, hasCaret: false, finder: false) == .text)
+        check("target: an editor with a role of its own", Target.classify(role: "AXGroup", editable: true, hasCaret: true, finder: false) == .text)
+        check("target: a caret alone proves nothing", ["AXWebArea", "AXSlider", "AXButton"].allSatisfy {
+            Target.classify(role: $0, editable: false, hasCaret: true, finder: false) == .unknown
+        })
+        check("target: Finder's list, with its caret", Target.classify(role: "AXGroup", editable: false, hasCaret: true, finder: true) == .notText)
+        check("target: button", Target.classify(role: "AXButton", editable: false, hasCaret: false, finder: false) == .notText)
+        check("target: unclear → paste", Target.classify(role: "AXGroup", editable: false, hasCaret: false, finder: false) == .unknown)
+        check("target: web page → paste", Target.classify(role: "AXWebArea", editable: false, hasCaret: false, finder: false) == .unknown)
+        check("target: Finder desktop", Target.classify(role: "AXScrollArea", editable: false, hasCaret: false, finder: true) == .notText)
+        check("target: Finder rename", Target.classify(role: "AXTextField", editable: false, hasCaret: true, finder: true) == .text)
     }
 
     // MARK: - OpenAI
@@ -369,6 +381,35 @@ import AVFoundation
         check("paste: the app gets the text", pb.string(forType: .string) == "שלום עולם")
         check("paste: the read is noticed", promise.readAt != nil)
         pb.releaseGlobally()
+
+        // a whole paste tells its end once, whatever the app did: read it, never read it, or the user copied meanwhile
+        func board(_ name: String) -> NSPasteboard {
+            let b = NSPasteboard(name: .init("kol-selftest-\(name)-\(ProcessInfo.processInfo.processIdentifier)"))
+            Paster.copy("before", on: b)
+            return b
+        }
+        let read = board("read"), unclear = board("unclear"), unread = board("unread"), taken = board("taken")
+        var ends: [String: [Paster.Ending]] = [:]
+        func paste(_ name: String, _ b: NSPasteboard, restore: Bool, press: () -> Void) {
+            Paster.paste("new", staying: "earlier new", restore: restore, on: b, patience: 0.6, press: press) { ends[name, default: []].append($0) }
+        }
+        paste("read", read, restore: true) { _ = read.string(forType: .string) }
+        paste("unclear", unclear, restore: false) { _ = unclear.string(forType: .string) }
+        paste("unread", unread, restore: true) {}
+        paste("taken", taken, restore: true) {}
+        Paster.copy("the user's", on: taken)
+        check("paste: not over before the app had its time", ends.isEmpty)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        check("paste: read → the clipboard goes back", ends["read"] == [.read] && read.string(forType: .string) == "before")
+        check("paste: an unclear target → the text stays", ends["unclear"] == [.read] && unclear.string(forType: .string) == "earlier new")
+        check("paste: not read → the text stays, and it says so", ends["unread"] == [.unread] && unread.string(forType: .string) == "earlier new")
+        check("paste: the user's own copy stays", ends["taken"] == [.clipboardTaken(read: false)] && taken.string(forType: .string) == "the user's")
+        for b in [read, unclear, unread, taken] { b.releaseGlobally() }
+
+        check("landed: a sure field that read it", Insertion.landed(.read, on: .text) == .yes && Insertion.landed(.clipboardTaken(read: true), on: .text) == .yes)
+        check("landed: a read proves nothing on an unclear target", Insertion.landed(.read, on: .unknown) == .maybe)
+        check("landed: the clipboard was taken first → nobody knows", Insertion.landed(.clipboardTaken(read: false), on: .text) == .maybe)
+        check("landed: nobody read it", Insertion.landed(.unread, on: .text) == .no && Insertion.landed(.unread, on: .unknown) == .no)
     }
 
     private static func selection() {
@@ -454,6 +495,9 @@ import AVFoundation
         check("polish: a dictation keeps its words", PolishOutcome.words("x", .none).style == .dictated && PolishOutcome.words("x", .none).keptInHistory)
         check("polish: a request on a selection replaces it, unkept",
               PolishOutcome.wake("x", onSelection: true).style == .replace && !PolishOutcome.wake("x", onSelection: true).keptInHistory)
+        check("polish: only a request on a selection skips the line",
+              PolishOutcome.wake("x", onSelection: true).onSelection && PolishOutcome.wakeMissed(.failed(onSelection: true)).onSelection
+              && !PolishOutcome.wake("x", onSelection: false).onSelection && !PolishOutcome.words("x", .none).onSelection)
         check("polish: a snippet is exact, unkept", PolishOutcome.snippet("x").style == .exact && !PolishOutcome.snippet("x").keptInHistory)
 
         // the plan: what reaches the text model, with it on and off
@@ -470,6 +514,166 @@ import AVFoundation
               && plan("פימו", false) == .asSaid(.wakeOff))
         check("plan: model off → no layout", plan("שלום שורה חדשה להתראות", false) == .asSaid(.modelOff))
         check("polish: a miss has no text", PolishOutcome.wakeMissed(.noRequest).text == nil)
+    }
+
+    /// Dictations go in in the order they were recorded, one at a time, whatever happens to the others.
+    private static func delivery() {
+        /// A line whose deliveries are finished by hand. `started`: which ones began, in order.
+        @MainActor final class Bench {
+            let line = DeliveryLine()
+            var started: [Int] = [], running: [Int] = [], overlapped = false
+            private var finish: [() -> Void] = []
+            func take(at t: Double = now()) -> Session {
+                let s = Session(.hold, at: t)
+                s.stop(.asked)
+                line.join(s)
+                return s
+            }
+            func job(_ n: Int) -> DeliveryLine.Job {
+                { [self] done in
+                    if !running.isEmpty { overlapped = true }
+                    started.append(n)
+                    running.append(n)
+                    finish.append { self.running.removeAll { $0 == n }; done() }
+                }
+            }
+            func finishNext() { if !finish.isEmpty { finish.removeFirst()() } }
+            func finishAll() { while !finish.isEmpty { finishNext() } }
+        }
+
+        let two = Bench()
+        let long = two.take(), short = two.take()
+        two.line.settle(short, with: two.job(2))
+        check("line: a short answer waits for the long one before it", two.started.isEmpty)
+        two.line.settle(long, with: two.job(1))
+        check("line: the long one first, alone", two.started == [1])
+        two.finishNext()
+        check("line: then the short one", two.started == [1, 2])
+        two.finishAll()
+
+        let one = Bench()
+        one.line.settle(one.take(), with: one.job(1))
+        check("line: a single dictation goes in at once", one.started == [1])
+
+        let ten = Bench()
+        let takes = (0..<10).map { _ in ten.take() }
+        for i in takes.indices.reversed() { ten.line.settle(takes[i], with: ten.job(i)) }
+        ten.finishAll()
+        check("line: ten answered in reverse keep their order", ten.started == Array(0..<10) && !ten.overlapped)
+        check("line: empty again", ten.line.batchStart == nil && ten.line.onItsWay == nil)
+
+        let gaps = Bench()
+        let g = (0..<5).map { _ in gaps.take() }
+        for i in [4, 3, 1] { gaps.line.settle(g[i], with: gaps.job(i)) }
+        g[0].end()       // silence, or an error
+        check("line: the next one starts only after the end was told", gaps.started.isEmpty)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        check("line: an end without a text lets the next one in", gaps.started == [1])
+        g[2].giveUp()    // no answer in time, in the middle
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        gaps.finishAll()
+        check("line: a give-up in the middle doesn't stop the rest", gaps.started == [1, 3, 4] && !gaps.overlapped)
+        gaps.line.settle(g[2], with: gaps.job(2))
+        check("line: a place given up is not taken again", gaps.started == [1, 3, 4])
+
+        let twice = Bench()
+        let first = twice.take(), second = twice.take()
+        twice.line.settle(second, with: twice.job(2))
+        twice.line.settle(second, with: twice.job(20))
+        twice.line.settle(second)
+        second.end()
+        twice.line.settle(first, with: twice.job(1))
+        first.end()
+        twice.finishAll()
+        check("line: a place is settled once", twice.started == [1, 2])
+        let calls = Bench()
+        var dones: [() -> Void] = []
+        let c = (0..<3).map { _ in calls.take() }
+        calls.line.settle(c[0]) { dones.append($0) }
+        calls.line.settle(c[1], with: calls.job(1))
+        calls.line.settle(c[2], with: calls.job(2))
+        dones[0]()
+        dones[0]()
+        check("line: a delivery finishes once", calls.started == [1])
+
+        let aside = Bench()
+        let a = aside.take(), b = aside.take()
+        aside.line.between(aside.job(100))
+        check("line: work on the clipboard runs at once when it is free", aside.started == [100])
+        aside.line.settle(a, with: aside.job(1))
+        check("line: no paste during it", aside.started == [100])
+        aside.finishNext()
+        aside.line.settle(b, with: aside.job(2))
+        aside.line.between(aside.job(101))
+        check("line: and it never runs during a paste", aside.started == [100, 1])
+        aside.finishAll()
+        check("line: it goes before the next paste", aside.started == [100, 1, 101, 2] && !aside.overlapped)
+
+        // the session's side: waiting for a turn, and its end told once
+        var over = 0
+        let w = Session(.hold)
+        w.onOver = { over += 1 }
+        w.stop(.asked)
+        var fired = false
+        w.arm(after: 0.02) { fired = true }
+        w.waitForTurn()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.06))
+        check("session: no watchdog while it waits its turn", !fired && w.phase == .waiting && w.isOnItsWay && over == 0)
+        w.end()
+        w.end()
+        w.giveUp()
+        check("session: its end is told once", over == 1 && w.phase == .finished && !w.isOnItsWay)
+
+        // the pill goes back to what is still on its way, never over a recording
+        let notices = Notices()
+        check("pill: nothing on its way → it leaves", notices.pill.next?() == nil)
+        let sending = Session.upload(Recording(data: Data(), uploadName: "audio.m4a", seconds: 1, origin: .mic))
+        notices.onItsWay = { sending }
+        check("pill: back to the dictation on its way", notices.pill.next?()?.owner === sending && notices.pill.next?()?.kind == .busy)
+        notices.capturing = { Session(.hold) }
+        check("pill: a recording in progress is never covered", notices.pill.next?() == nil)
+
+        // a failed recording outlives a success of its own batch
+        let batch = Bench()
+        let failing = batch.take(at: now() - 5), fine = batch.take()
+        let u = Unsent()
+        u.keep(Recording(data: Data(), uploadName: "audio.m4a", seconds: 80, origin: .mic))
+        let since = batch.line.batchStart(for: fine)
+        failing.end()
+        check("line: a batch lasts until the line is empty", batch.line.batchStart == failing.startedAt)
+        u.drop(keptBefore: since)
+        check("unsent: a success of the same batch keeps it", u.recording != nil)
+        fine.end()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        let later = batch.take()
+        u.drop(keptBefore: batch.line.batchStart(for: later))
+        check("unsent: a dictation begun after the failure drops it", batch.line.batchStart == later.startedAt && u.recording == nil)
+
+        check("clipboard: results that went nowhere stay together", Insertion.joined(nil, "שלום") == "שלום"
+              && Insertion.joined("שלום.", "מה נשמע") == "שלום. מה נשמע")
+    }
+
+    /// By the time of recording, whenever the answer came.
+    private static func history() {
+        typealias E = History.Entry
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = try? JSONDecoder().decode([E].self, from: Data(#"[{"at":0,"text":"x"}]"#.utf8))
+        check("history: a file from before the Mac's mark still opens", old?.count == 1 && old?[0].fromMac == nil)
+        let mac = E(at: t, text: "mac", fromMac: true)
+        let again = (try? JSONEncoder().encode([mac])).flatMap { try? JSONDecoder().decode([E].self, from: $0) }
+        check("history: the Mac's mark is kept", again?.first?.fromMac == true
+              && History.inserting(mac, into: [E(at: t, text: "x")]).first?.fromMac == true)
+        func add(_ list: [E], _ text: String, _ s: Double) -> [E] { History.inserting(E(at: t.addingTimeInterval(s), text: text), into: list) }
+        let late = add(add(add([], "a", 0), "c", 20), "b", 10)
+        check("history: a late answer goes to its own place", late.map(\.text) == ["c", "b", "a"])
+        let same = add(add(add([], "1", 0), "2", 0), "3", 0)
+        check("history: the same time, still in order and told apart", same.map(\.text) == ["3", "2", "1"] && Set(same.map(\.at)).count == 3)
+        let week = History.maxAge
+        check("history: over a week goes", History.trimmed(add(add([], "new", 0), "old", -week - 1), now: t).map(\.text) == ["new"])
+        let many = (0..<History.maxCount).reduce([E]()) { add($0, "\($1)", Double($1)) }
+        let over100 = History.trimmed(add(many, "late", 0.5), now: t)
+        check("history: over a hundred, the oldest goes", over100.count == History.maxCount && over100.last?.text == "late"
+              && over100.first?.text == "\(History.maxCount - 1)")
     }
 
     private static func prefs() {
@@ -569,6 +773,57 @@ import AVFoundation
         check("take: a recording left by a crash is deleted at launch", !FileManager.default.fileExists(atPath: left.path))
         check("take: other files stay", FileManager.default.fileExists(atPath: other.path))
         try? FileManager.default.removeItem(at: dir)
+    }
+
+    /// One recording at most, and its bytes really leave the RAM. A real player opens them, without a sound.
+    private static func lastRecording() {
+        guard let take = try? Take(rate: 48_000, t0: 0, onFirst: nil),
+              let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false),
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 48_000) else { return check("last: could be made", false) }
+        buf.frameLength = 48_000   // a second of digital silence
+        take.write(buf, at: 0)
+        guard let m4a = take.finish(save: true)?.read() else { return check("last: could be made", false) }
+
+        var freed: [String] = [], failures = 0, changes = 0
+        func audio(_ name: String, _ bytes: Data) -> Data {
+            let p = UnsafeMutableRawPointer.allocate(byteCount: bytes.count, alignment: 1)
+            bytes.copyBytes(to: p.assumingMemoryBound(to: UInt8.self), count: bytes.count)
+            return Data(bytesNoCopy: p, count: bytes.count, deallocator: .custom { p, _ in p.deallocate(); freed.append(name) })
+        }
+        func rec(_ d: Data) -> Recording { Recording(data: d, uploadName: "audio.m4a", seconds: 1, origin: .mic) }
+        let last = LastRecording(start: { _ in true })
+        last.onChange = { changes += 1 }
+        last.onFailure = { _ in failures += 1 }
+        last.play()
+        check("last: nothing kept, nothing plays", last.info == nil && changes == 0 && failures == 0)
+        autoreleasepool { last.keep(rec(audio("a", m4a)), seconds: 1); last.play() }
+        check("last: Kol's own m4a plays", last.info?.playingSince != nil && failures == 0)
+        last.stop()
+        check("last: stopped, still kept", last.info?.seconds == 1 && last.info?.playingSince == nil && freed.isEmpty)
+        autoreleasepool { last.play(); last.keep(rec(audio("b", m4a)), seconds: 2) }
+        check("last: a new one replaces it, and it stops", last.info?.seconds == 2 && last.info?.playingSince == nil)
+        check("last: the old one left the RAM, player and all", freed == ["a"])
+        autoreleasepool { last.play(); last.clear() }
+        check("last: cleared, nothing is kept", last.info == nil && freed == ["a", "b"])
+        autoreleasepool { last.keep(rec(Data([1, 2, 3])), seconds: 1); last.play() }
+        check("last: what can't be played says so", failures == 1 && last.info?.playingSince == nil && last.info != nil)
+        let sent = rec(m4a), esc = rec(m4a)
+        last.keep(sent, seconds: 1)
+        check("last: on its way, nothing to send", last.info?.waits == false && last.toSend == nil)
+        last.mark(sent.id, waits: true)
+        check("last: it could not be sent, so it can be again", last.toSend == sent)
+        last.mark(sent.id, waits: false)
+        check("last: it became text", last.toSend == nil && last.info != nil)
+        last.keep(esc, seconds: 1, waits: true)
+        last.mark(sent.id, waits: false)
+        check("last: a cancelled one waits, whatever an older one's answer", last.toSend == esc && last.info?.at == esc.at)
+        last.clear()
+        check("last: cleared, nothing to send", last.toSend == nil)
+        Loc.with(.en) {
+            check("last: the question names all that goes", HistoryPage.question(texts: 0, recording: true) == "Delete the last recording?"
+                  && HistoryPage.question(texts: 5, recording: true) == "Delete all 5 texts and the recording?"
+                  && HistoryPage.question(texts: 5, recording: false) == "Delete all 5 texts?")
+        }
     }
 
     // MARK: - files

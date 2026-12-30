@@ -2,7 +2,9 @@ import SwiftUI
 
 /// "History", a page of Kol's window: how much was dictated (this week big, with the time it saved; today, this month
 /// and all time beside it) — or, on the card's switch, how long was transcribed and what it cost — then the last
-/// week's dictations by day — a click on a row copies it — and clearing it all, confirmed in place (never an alert).
+/// recording, to listen to (and to transcribe, if it was cancelled or could not be sent), and the last week's texts by
+/// day (dictations, and what the Mac played) — a click on a row copies it — and clearing it all, confirmed in place
+/// (never an alert).
 struct HistoryPage: View {
     @ObservedObject var model: WindowModel
     var height: CGFloat = MainView.pageHeight
@@ -13,6 +15,11 @@ struct HistoryPage: View {
     var body: some View {
         Form {
             if !Usage.total(.all).isEmpty { Section { summary } }   // a first day: no row of zeros
+
+            if let r = model.lastRecording {
+                Section { LastRow(recording: r, play: model.playLastRecording, stop: model.stopLastRecording,
+                                  send: model.sendLastRecording) }
+            }
 
             if model.history.isEmpty {
                 Section { empty }
@@ -28,14 +35,14 @@ struct HistoryPage: View {
                             Spacer()
                             // once, over the first day: what a click does
                             if i == 0 {
-                                Text(tr("Click a dictation to copy it", "לחיצה על הכתבה מעתיקה אותה"))
+                                Text(tr("Click a row to copy it", "לחיצה על שורה מעתיקה אותה"))
                                     .font(.caption).fontWeight(.regular).foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
-                Section { } footer: { clearing }
             }
+            if !model.history.isEmpty || model.lastRecording != nil { Section { } footer: { clearing } }
         }
         .formStyle(.grouped)
         .frame(width: MainView.width, height: height)
@@ -200,20 +207,28 @@ struct HistoryPage: View {
 
     /// What is kept, and clearing it, confirmed in place.
     private var clearing: some View {
-        VStack(spacing: 8) {
-            Text(tr("Only the text and the time, from the last week, and only on this Mac.",
-                    "רק הטקסט והשעה, מהשבוע האחרון, ורק במחשב הזה."))
-                .foregroundStyle(.secondary)
+        let texts = !model.history.isEmpty, recording = model.lastRecording != nil
+        return VStack(spacing: 8) {
+            VStack(spacing: 2) {
+                if texts {
+                    Text(tr("Dictations and what the Mac played: only the text and the time, from the last week, and only on this Mac.",
+                            "הכתבות ומה שהמחשב השמיע: רק הטקסט והשעה, מהשבוע האחרון, ורק במחשב הזה."))
+                }
+                if recording {
+                    Text(tr("The last recording, even a cancelled one: in memory only, until the next one or until Kol quits.",
+                            "ההקלטה האחרונה, גם אם בוטלה: בזיכרון בלבד, עד ההקלטה הבאה או עד היציאה מ־\(ltr("Kol"))."))
+                }
+            }
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
             HStack(spacing: 10) {
                 if confirming {
-                    let n = model.history.count
-                    Text(n == 1 ? tr("Delete the one dictation?", "למחוק את ההכתבה?")
-                                : tr("Delete all \(Loc.number(n)) dictations?", "למחוק את כל \(Loc.number(n)) ההכתבות?"))
+                    Text(Self.question(texts: model.history.count, recording: recording))
                     Button(tr("Yes, delete", "כן, למחוק"), role: .destructive) { model.clearHistory(); confirming = false }
                         .foregroundStyle(.red)
                     Button(tr("Cancel", "ביטול")) { confirming = false }
                 } else {
-                    Button(tr("Clear all history", "מחיקת כל ההיסטוריה"), role: .destructive) { confirming = true }
+                    Button(texts ? tr("Clear all history", "מחיקת כל ההיסטוריה") : tr("Delete the recording", "מחיקת ההקלטה"), role: .destructive) { confirming = true }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.red)
                 }
@@ -221,6 +236,17 @@ struct HistoryPage: View {
         }
         .font(.callout)
         .frame(maxWidth: .infinity)
+    }
+
+    /// What a yes deletes, all of it.
+    static func question(texts n: Int, recording: Bool) -> String {
+        switch (n, recording) {
+        case (0, _): tr("Delete the last recording?", "למחוק את ההקלטה האחרונה?")
+        case (1, false): tr("Delete the one text?", "למחוק את הטקסט?")
+        case (1, true): tr("Delete the text and the recording?", "למחוק את הטקסט ואת ההקלטה?")
+        case (_, false): tr("Delete all \(Loc.number(n)) texts?", "למחוק את כל \(Loc.number(n)) הטקסטים?")
+        case (_, true): tr("Delete all \(Loc.number(n)) texts and the recording?", "למחוק את כל \(Loc.number(n)) הטקסטים ואת ההקלטה?")
+        }
     }
 
     static func dayTitle(_ day: Date) -> String {
@@ -233,7 +259,53 @@ struct HistoryPage: View {
         return f.string(from: day)
     }
 
-    /// [time]  [text, two lines at most]  [copy icon under the mouse; "Copied" for a moment after a click]
+    /// [play / stop]  [title; under it when it was recorded, or the progress while it plays]  [transcribe, if it has no text]  [length]
+    private struct LastRow: View {
+        let recording: LastRecording.Info
+        let play: () -> Void, stop: () -> Void, send: () -> Void
+
+        var body: some View {
+            let since = recording.playingSince
+            let action = since == nil ? tr("Play the last recording", "השמעת ההקלטה האחרונה") : tr("Stop playing", "עצירת ההשמעה")
+            HStack(spacing: 12) {
+                Button(action: since == nil ? play : stop) {
+                    Image(systemName: since == nil ? "play.circle.fill" : "stop.circle.fill")
+                        .font(.system(size: 26)).foregroundStyle(Brand.accent)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(action)
+                .accessibilityLabel(action)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("Last recording", "ההקלטה האחרונה"))
+                    Group {
+                        if let since {
+                            // the clock tells how far it got: the player itself is never asked
+                            TimelineView(.periodic(from: since, by: 0.1)) { t in
+                                ProgressView(value: min(1, max(0, t.date.timeIntervalSince(since) / max(recording.seconds, 0.1))))
+                            }
+                            .accessibilityHidden(true)
+                        } else {
+                            Text(verbatim: "\(HistoryPage.dayTitle(recording.at)) · \(ltr(Row.time.string(from: recording.at)))"
+                                 + (recording.waits ? " · " + tr("not transcribed", "לא תומללה") : ""))
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(height: 16)   // the row keeps its height when it starts playing
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if recording.waits {
+                    Button(tr("Transcribe", "תמלול"), action: send)
+                        .help(tr("The text is copied, and kept in the history", "הטקסט יועתק ויישמר בהיסטוריה"))
+                }
+                Text(Loc.clock(recording.seconds)).monospacedDigit().font(.callout).foregroundStyle(.secondary)
+                    .accessibilityLabel(tr("Length \(Loc.clock(recording.seconds))", "אורך \(Loc.clock(recording.seconds))"))
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    /// [time]  [from the Mac: its icon]  [text, two lines at most]  [copy icon under the mouse; "Copied" for a moment after a click]
     /// The whole row is the button.
     private struct Row: View {
         let entry: History.Entry
@@ -244,8 +316,14 @@ struct HistoryPage: View {
         var body: some View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(Row.time.string(from: entry.at)).monospacedDigit().font(.callout).foregroundStyle(.secondary)
-                // each entry in its own direction (a first-strong isolate): Hebrew and English rows side by side
-                Text("\u{2068}\(entry.text)\u{2069}").lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                if entry.fromMac == true {
+                    let source = tr("From the Mac", "מהמחשב")
+                    Image(systemName: "desktopcomputer").font(.callout).foregroundStyle(.secondary)
+                        .help(source).accessibilityLabel(source)
+                }
+                // each entry in its own direction (a first-strong isolate): Hebrew and English rows side by side;
+                // only its start: 20 minutes of speech are not laid out for two lines
+                Text("\u{2068}\(entry.text.prefix(300))\u{2069}").lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                 Group {
                     if copied {
                         Label(tr("Copied", "הועתק"), systemImage: "checkmark").foregroundStyle(Brand.accentText)

@@ -30,7 +30,10 @@ struct Gestures {
     }
 
     /// Read from the screen at the moment of the event.
-    struct Context { var placing = false; var cardShown = false; var offered = false }
+    /// asked: a card the user waits for, so Esc is its own. unasked: it came up while they may be typing (a dictation that
+    /// was probably pasted): Esc closes it and still reaches the app.
+    enum CardOnScreen { case none, asked, unasked }
+    struct Context { var placing = false; var card = CardOnScreen.none; var offered = false }
 
     var mode = Mode.idle
     private var lastTapUp = -Double.infinity
@@ -116,7 +119,8 @@ struct Gestures {
             return [KeyCode.esc, KeyCode.ret, KeyCode.enter].contains(code) ? (.swallow, [.endPlacement]) : (.pass, [])
         }
         if mode == .idle {
-            return code == KeyCode.esc && c.cardShown ? (.swallow, [.closeCard]) : (.pass, [])
+            guard code == KeyCode.esc, c.card != .none else { return (.pass, []) }
+            return (c.card == .asked ? .swallow : .pass, [.closeCard])
         }
         // listening runs for minutes while the user types elsewhere: there Delete is typing, and only Esc cancels
         if mode == .listening ? code == KeyCode.esc : Self.cancels(code) {

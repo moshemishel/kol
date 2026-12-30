@@ -15,11 +15,12 @@ enum Notice: Equatable {
     case recordingTooLong        // over the upload limit
     case nothingPlayed           // listening: only digital silence came in
     case macTooQuiet
-    case noTextField             // the result is on the clipboard instead
+    case noTextField             // the result is on the clipboard, and the card is taken (CardTitle.mayCover)
     case copied                  // from the history page
     case resentCopied            // a resend from Kol's own window: copied, never pasted into Kol
     case lateResultCopied        // the answer came after the pill gave up: copied, never pasted late
     case historyCleared
+    case recordingDeleted        // from the history page, when there were no texts
     case onlyAudioFiles
     case fileTooBig
     case needsNewerMacOS
@@ -27,7 +28,7 @@ enum Notice: Equatable {
     case wakeNoRequest           // the wake word alone
     case wakeSelectionTooLong
     case wakeFailed(onSelection: Bool)
-    case wakeOff                 // the wake word, said with the text model switched off: pasted as said
+    case wakeOff                 // the wake word, said with the text model switched off: it was only a word
 
     var text: String {
         let paste = tr("⌘V to paste", "\(ltr("⌘V")) להדבקה")
@@ -47,6 +48,7 @@ enum Notice: Equatable {
         case .resentCopied: return tr("Sent again · copied, \(paste)", "נשלח שוב · הועתק, \(paste)")
         case .lateResultCopied: return tr("The result came in · copied, \(paste)", "התוצאה הגיעה · הועתק, \(paste)")
         case .historyCleared: return tr("History cleared", "ההיסטוריה נמחקה")
+        case .recordingDeleted: return tr("Recording deleted", "ההקלטה נמחקה")
         case .onlyAudioFiles: return tr("Only audio files can be transcribed", "אפשר לתמלל רק קובץ שמע")
         case .fileTooBig: return tr("The file is too big · \(limit) max", "הקובץ גדול מדי · עד \(limit)")
         case .needsNewerMacOS: return tr("Needs macOS 14.2 or later", "צריך \(ltr("macOS 14.2")) ומעלה")
@@ -62,7 +64,7 @@ enum Notice: Equatable {
             return onSelection
                 ? tr("\(Wake.name) couldn't do that · the text is unchanged", "\(Wake.name) לא הצליח · הטקסט לא השתנה")
                 : tr("\(Wake.name) couldn't do that · what you said is copied", "\(Wake.name) לא הצליח · מה שנאמר הועתק")
-        case .wakeOff: return tr("\(Wake.name) is off in Settings · pasted as said", "\(Wake.name) כבוי בהגדרות · הודבק כמו שנאמר")
+        case .wakeOff: return tr("\(Wake.name) is off in Settings · the text is as said", "\(Wake.name) כבוי בהגדרות · הטקסט כמו שנאמר")
         }
     }
 
@@ -71,7 +73,7 @@ enum Notice: Equatable {
         switch self {
         case .cancelled: 1
         case .noSpeech, .tooShort: 1.5
-        case .copied, .historyCleared: 2
+        case .copied, .historyCleared, .recordingDeleted: 2
         case .ready, .micWokeUp, .macNotReady, .onlyAudioFiles: 2.5
         case .recordingTooLong, .nothingPlayed, .macTooQuiet, .noTextField, .fileTooBig, .needsNewerMacOS, .resentCopied: 3
         case .wakeNoRequest, .wakeSelectionTooLong, .wakeFailed, .wakeOff: 3.5
@@ -91,6 +93,7 @@ enum Failure: Equatable {
     case downloadsDenied
     case launchAtLogin
     case cantReadFile
+    case cantPlay                // the last recording, on the history page
     case systemAudioDenied(openingSettings: Bool)
     case listenFailed
     case api(APIError.Kind, resend: Bool)
@@ -109,6 +112,7 @@ enum Failure: Equatable {
         case .downloadsDenied: return tr("No access to the Downloads folder", "אין גישה לתיקיית ההורדות")
         case .launchAtLogin: return tr("Couldn't change Open at login", "שינוי הפתיחה עם הדלקת המחשב נכשל")
         case .cantReadFile: return tr("Couldn't read the file", "לא ניתן לקרוא את הקובץ")
+        case .cantPlay: return tr("Couldn't play the recording", "השמעת ההקלטה נכשלה")
         case .systemAudioDenied(let opening):
             return opening ? tr("No permission for the Mac's sound · opening Settings", "אין הרשאה לשמע של המחשב · נפתחות ההגדרות")
                            : tr("No permission for the Mac's sound", "אין הרשאה לשמע של המחשב")
@@ -204,22 +208,34 @@ enum Progress: Equatable {
     }
 }
 
-/// The card's title line: where the text came from, its length, and what was done to it.
-struct CardTitle: Equatable {
+/// What the card shows, and its title line: where the text came from, its length, and what was done to it.
+enum CardTitle: Equatable {
     enum Note: Equatable { case asInstructed, instructionFailed }
-    var fromMac: Bool
-    var seconds: Double
-    var note: Note?
+    case file(seconds: Double)
+    case mac(seconds: Double, note: Note?)
+    case notPasted     // a dictation that went nowhere (no length: it may be several, joined)
+    case maybePasted   // a dictation into an unclear target: it may have gone in
 
     var text: String {
-        var parts = [fromMac ? tr("From the Mac", "מהמחשב") : tr("Audio file", "קובץ שמע"), Loc.clock(seconds)]
-        switch note {
-        case .asInstructed: parts.append(tr("as instructed", "לפי ההוראה"))
-        case .instructionFailed: parts.append(tr("the instruction wasn't done", "ההוראה לא בוצעה"))
-        case nil: break
+        switch self {
+        case .file(let seconds): return "\(tr("Audio file", "קובץ שמע")) · \(Loc.clock(seconds))"
+        case .mac(let seconds, let note):
+            let source = "\(tr("From the Mac", "מהמחשב")) · \(Loc.clock(seconds))"
+            switch note {
+            case .asInstructed: return "\(source) · \(tr("as instructed", "לפי ההוראה"))"
+            case .instructionFailed: return "\(source) · \(tr("the instruction wasn't done", "ההוראה לא בוצעה"))"
+            case nil: return source
+            }
+        case .notPasted: return tr("Dictation · nowhere to paste it", "הכתבה · לא היה איפה להדביק")
+        case .maybePasted: return tr("Dictation · may not have been pasted", "הכתבה · אולי לא הודבקה")
         }
-        return parts.joined(separator: " · ")
     }
+
+    private var isDictation: Bool { self == .notPasted || self == .maybePasted }
+
+    /// A dictation is on the clipboard or in the app too; a file's text may be nowhere but in its card, so the dictation
+    /// never takes its place. Whatever was asked for replaces anything.
+    func mayCover(_ shown: CardTitle?) -> Bool { !isDictation || shown?.isDictation ?? true }
 }
 
 /// The bar at the top of Kol's window: the one thing to fix now, and its button.
@@ -256,15 +272,24 @@ struct Warning {
 /// The pill has one owner at a time; hiding it is only its owner's business, so a finishing older recording never
 /// wipes the pill of a newer one.
 @MainActor final class Notices {
-    struct Recorded { let failure: Failure; let at: Date; let detail: String }
+    struct Recorded { let failure: Failure; let at: Date; let detail: String; let uptime = now() }
 
     let pill = Pill()
     let card = Card()
     /// The recording in progress, if any (Capture).
     var capturing: () -> Session? = { nil }
+    /// A dictation still on its way to the app, if any: when another message leaves the pill, "Transcribing…" returns.
+    var onItsWay: () -> Session? = { nil }
     /// The failure the warning bar shows, if any.
     private(set) var failure: Recorded?
     var onFailureChange: (() -> Void)?
+
+    init() {
+        pill.next = { [weak self] in
+            guard let self, capturing() == nil, let s = onItsWay() else { return nil }
+            return (Progress.transcribing.kind, Progress.transcribing.text, s)
+        }
+    }
 
     /// owner: the session (or offer) the message is about — hiding a newer pill is never its business.
     func show(_ n: Notice, owner: AnyObject? = nil) {
@@ -283,8 +308,9 @@ struct Warning {
         pill.hideAfter(5, owner: nil)
     }
 
-    func clearFailure() {
-        guard failure != nil else { return }
+    /// before: only a failure older than this (`now()`'s clock).
+    func clearFailure(before t: Double = .infinity) {
+        guard let f = failure, f.uptime < t else { return }
         failure = nil
         onFailureChange?()
     }
@@ -305,6 +331,16 @@ struct Warning {
 
     func hide(owner: AnyObject? = nil) { pill.hide(owner: owner) }
 
-    /// A text to read (a file, what the Mac played): copied already, or with a copy button.
-    func read(_ text: String, title: CardTitle, copied: Bool) { card.show(text, title: title.text, copied: copied) }
+    /// A text to read, in the card. copied: it is on the clipboard already.
+    func read(_ text: String, title: CardTitle, copied: Bool) { card.show(text, title: title, copied: copied) }
+
+    /// A dictation that went nowhere, and is on the clipboard: shown in the card, also during the next recording.
+    func notPasted(_ text: String) {
+        if CardTitle.notPasted.mayCover(card.title) { read(text, title: .notPasted, copied: true) } else { show(.noTextField) }
+    }
+
+    /// A dictation that may have gone in: the card shows it in case it didn't, and nothing is said when the card is taken.
+    func maybePasted(_ text: String, copied: Bool) {
+        if CardTitle.maybePasted.mayCover(card.title) { read(text, title: .maybePasted, copied: copied) }
+    }
 }

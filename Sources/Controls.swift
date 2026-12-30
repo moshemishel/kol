@@ -10,7 +10,14 @@ import Foundation
     /// The history, without entries older than a week.
     var historyEntries: [History.Entry] { get }
     func copyFromHistory(_ text: String)
+    /// The texts, and the last recording with them.
     func clearHistory()
+    /// The last dictation's audio, if there is one (in RAM only).
+    var lastRecording: LastRecording.Info? { get }
+    func playLastRecording()
+    func stopLastRecording()
+    /// To the transcriber after all (it was cancelled, or could not be sent); its text goes to the clipboard and the history.
+    func sendLastRecording()
     var stats: MicDictation.Stats { get }
     var launchAtLogin: Bool { get }
     func setLaunchAtLogin(_ on: Bool)

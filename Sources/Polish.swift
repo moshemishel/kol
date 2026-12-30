@@ -59,9 +59,12 @@ enum PolishOutcome {
         return SpokenCommands.said(in: raw, languages: languages) ? .layout : .asSaid(.none)
     }
 
-    /// readSelection: false for a resend from Kol's own window — what is selected there is not what the user meant.
+    typealias SelectionReader = (_ found: @escaping (String?) -> Void) -> Void
+
+    /// selection: reads what is selected; nil for a resend from Kol's own window — what is selected there is not what
+    /// the user meant.
     /// working: the wake word was heard, the model is on it (the pill says so). done on main.
-    static func run(_ raw: String, key: String, readSelection: Bool, working: () -> Void,
+    static func run(_ raw: String, key: String, selection: SelectionReader?, working: () -> Void,
                     done: @escaping (PolishOutcome) -> Void) {
         let ctx = Prompts.Context.current
         switch plan(raw, languages: ctx.languages, textModel: Prefs.shared.textModel) {
@@ -71,8 +74,8 @@ enum PolishOutcome {
         case .layout: return layout(raw, ctx, key, done)
         case .wake:
             working()
-            guard readSelection else { return instruct(raw, ctx, key, done) }
-            return Selection.read { selected in   // the keys are up by now: a ⌘C can't mix with them
+            guard let selection else { return instruct(raw, ctx, key, done) }
+            return selection { selected in   // the keys are up by now: a ⌘C can't mix with them
                 guard let selected else { return instruct(raw, ctx, key, done) }
                 guard selected.count <= Tuning.commandMaxChars else { return done(.wakeMissed(.selectionTooLong)) }
                 OpenAIClient.chat(system: Prompts.command(ctx), user: Prompts.selection(selected, instruction: raw),

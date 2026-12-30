@@ -106,7 +106,8 @@ struct KeysPage: View {
         ])
         Divider()
         row(tr("⎋ or ⌫", "⎋ או ⌫"), tr("Cancel", "ביטול"), lines: [
-            tr("While recording: nothing is sent.", "בזמן הקלטה: שום דבר לא נשלח."),
+            tr("While recording: nothing is sent. By mistake? The recording waits in History, and can be transcribed from there.",
+               "בזמן הקלטה: שום דבר לא נשלח. בטעות? ההקלטה מחכה בהיסטוריה, ואפשר לתמלל אותה משם."),
             tr("While listening to the Mac, only Esc cancels.", "בזמן הקשבה למחשב רק \(ltr("Esc")) מבטל."),
         ])
     }

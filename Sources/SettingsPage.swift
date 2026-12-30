@@ -201,7 +201,7 @@ struct SettingsPage: View {
                 UILanguageSwitch().labelsHidden()
             }
             setting(tr("Keep a week of history", "שמירת היסטוריה לשבוע"),
-                    tr("Up to 100 recent dictations, only on this Mac", "עד 100 הכתבות אחרונות, רק במחשב הזה"),
+                    tr("Up to 100 recent texts, only on this Mac", "עד 100 טקסטים אחרונים, רק במחשב הזה"),
                     $prefs.keepHistory)
             setting(tr("Open at login", "פתיחה עם הדלקת המחשב"), nil, $model.launchAtLogin)
             HStack {

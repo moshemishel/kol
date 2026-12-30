@@ -1,26 +1,27 @@
 import Cocoa
 
-/// What the Mac plays (Right ⌥ + Right ⌘): the Mac's own sound is the text, read in the card. The user may talk
-/// meanwhile; what they say is an instruction only if it has the wake word, like a dictation. Both are recorded apart:
-/// the Mac's sound from the system (SystemAudio), the user from the mic. Holding Right ⌥, saying it, then pressing
-/// Right ⌘ works too: the mic goes on as the listening's own. The mic also hears the speakers: the text model keeps
-/// only the user's own words. Right ⌥ ends it, Esc cancels. No lowered volume, no ready sound.
+/// What the Mac plays (Right ⌥ + Right ⌘): the Mac's own sound is the text, read in the card and kept in the history.
+/// The user may talk meanwhile; what they say is an instruction only if it has the wake word, like a dictation. Both
+/// are recorded apart: the Mac's sound from the system (SystemAudio), the user from the mic. Holding Right ⌥, saying
+/// it, then pressing Right ⌘ works too: the mic goes on as the listening's own. The mic also hears the speakers: the
+/// text model keeps only the user's own words. Right ⌥ ends it, Esc cancels. No lowered volume, no ready sound.
 /// With the text model off (a setting) there can be no instruction: the mic stays closed, and only the Mac is sent.
 @MainActor final class MacListening {
     private let audio = SystemAudio()
     private let microphone: Microphone
     private let capture: Capture, notices: Notices, transcriber: Transcriber, permissions: Permissions
-    private let reader: Reader
+    private let reader: Reader, history: History
     private var micOn = false   // the mic records alongside, for an instruction
 
     init(microphone: Microphone, capture: Capture, notices: Notices, transcriber: Transcriber, permissions: Permissions,
-         reader: Reader) {
+         reader: Reader, history: History) {
         self.microphone = microphone
         self.capture = capture
         self.notices = notices
         self.transcriber = transcriber
         self.permissions = permissions
         self.reader = reader
+        self.history = history
     }
 
     /// Ready to take over a hold's running mic: no question from macOS will come first.
@@ -148,7 +149,9 @@ import Cocoa
     /// The Mac's words are in. With no instruction they are shown as they are; otherwise the instruction is done to them.
     private func transcribed(_ s: Session, _ rec: Recording, _ raw: String, stt: Double, key: String, heard: Later<Heard>?) {
         let show: (String, CardTitle.Note?) -> Void = { [weak self] text, note in
-            self?.reader.show(text, of: rec, s, stt: stt, note: note)
+            guard let self else { return }
+            history.add(text, at: rec.at, fromMac: true)
+            reader.show(text, of: rec, s, stt: stt, note: note)
         }
         guard let heard else { return show(raw, nil) }
         s.polishing()

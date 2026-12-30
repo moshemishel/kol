@@ -29,11 +29,13 @@ enum WindowPage: String, CaseIterable {
         didSet {
             Prefs.shared.windowPage = page.rawValue
             if page == .history { loadHistory() }   // what was said since the window opened
+            else { stopLastRecording() }            // its stop button is on the page that was left
             onPage?(page)
         }
     }
     @Published var warning: Warning?
     @Published var history: [History.Entry] = []
+    @Published var lastRecording: LastRecording.Info?
     @Published var launchAtLogin = false {
         didSet {
             guard let c = controls, launchAtLogin != c.launchAtLogin else { return }
@@ -55,6 +57,7 @@ enum WindowPage: String, CaseIterable {
         guard let c = controls else { return }
         warning = c.warning()
         loadHistory()
+        lastRecording = c.lastRecording
         if launchAtLogin != c.launchAtLogin { launchAtLogin = c.launchAtLogin }
     }
 
@@ -65,7 +68,12 @@ enum WindowPage: String, CaseIterable {
     func clearHistory() {
         controls?.clearHistory()
         history = []
+        lastRecording = nil
     }
+
+    func playLastRecording() { controls?.playLastRecording() }
+    func stopLastRecording() { controls?.stopLastRecording() }
+    func sendLastRecording() { controls?.sendLastRecording() }
 
     var stats: MicDictation.Stats? { controls?.stats }
     func downloadsChanged() { controls?.downloadsChanged() }
@@ -198,6 +206,7 @@ private struct WarningBar: View {
     func windowWillClose(_ notification: Notification) {
         model.key.closeEditing()
         model.dropEmptySnippets()
+        model.stopLastRecording()   // its stop button goes with the window
         DispatchQueue.main.async { NSApp.hide(nil) }   // the focus goes back to the app you were in
     }
 }

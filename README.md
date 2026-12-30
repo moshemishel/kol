@@ -60,7 +60,7 @@ On macOS 14 you can also right-click Kol › Open. Or in Terminal: `xattr -dr co
 - Your voice goes only to OpenAI, with your own key. No server in between.
 - The key is kept in your Mac's Keychain and never shown again. Other programs you run as your user could read it
   there, so give Kol a key of its own, in an OpenAI project with a monthly spending limit.
-- Each recording is deleted once it's transcribed. History, if you keep it, is text only, from the last week, on this Mac only.
+- Each recording's file is deleted before it's sent. Only the last dictation, even a cancelled one, stays in memory, so you can replay or transcribe it, until the next one or until Kol quits. History, if you keep it, is text only, from the last week, on this Mac only.
 
 </details>
 

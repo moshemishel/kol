@@ -7,10 +7,22 @@ import Cocoa
     private(set) var stats = Stats()
     /// The wizard's first dictation: its words go there — not pasted, not kept, not counted.
     var firstDictation: ((String) -> Void)?
+    /// A dictation, just before it is sent, and its audio's length (LastRecording). cancelled: it is not sent, only
+    /// kept there. Not the wizard's.
+    var onRecorded: (_ rec: Recording, _ seconds: Double, _ cancelled: Bool) -> Void = { _, _, _ in }
 
     let microphone: Microphone
     private let capture: Capture, notices: Notices, transcriber: Transcriber, unsent: Unsent
     private let permissions: Permissions, history: History, ducker: Ducker
+    /// The dictations go in one at a time, in the order they were recorded.
+    private let line = DeliveryLine()
+    private let insertion: Insertion
+    /// Released takes still recording their tail: the mic is open although the slot is free.
+    private var closing = 0
+    var isClosing: Bool { closing > 0 }
+
+    /// A dictation whose text has yet to go in (the pill goes back to it).
+    var onItsWay: Session? { line.onItsWay }
 
     init(microphone: Microphone, capture: Capture, notices: Notices, transcriber: Transcriber, unsent: Unsent,
          permissions: Permissions, history: History, ducker: Ducker) {
@@ -22,6 +34,7 @@ import Cocoa
         self.permissions = permissions
         self.history = history
         self.ducker = ducker
+        insertion = Insertion(notices: notices)
     }
 
     // MARK: - recording
@@ -47,13 +60,22 @@ import Cocoa
 
     /// Ends the take in progress. A kept one records a short tail first, so its last word isn't cut; the Mac's sound
     /// comes back up only once the mic is closed (the tail must not record the music at full volume).
-    /// notice: a cancel the user may not have meant (another key, Esc) says so — once the pill was red.
+    /// notice: a cancel the user may not have meant (another key, Esc) says so — once the pill was red — and its audio
+    /// is kept as the last recording, to be sent from the history page after all.
     func stop(cancel: Bool, notice: Bool = false, ending: Session.Ending = .asked) {
         guard let s = capture.session, s.kind != .listen else { return }
+        let opened = s.readyMs != nil   // asked now: a cancelled session forgets it
         let kept = capture.release(s, cancel: cancel, notice: notice, ending: ending, watchdog: Tuning.micWatchdog)
-        microphone.stop(save: kept, after: kept ? Tuning.tail : 0) { [weak self] out in
+        let spared = !kept && cancel && notice && s.duration >= Tuning.tapMax && firstDictation == nil
+        if kept {
+            if line.batchStart == nil { insertion.newBatch(from: s.startedAt) }
+            line.join(s)
+        }
+        closing += 1
+        microphone.stop(save: kept || spared, after: kept ? Tuning.tail : 0) { [weak self] out in
+            self?.closing -= 1
             self?.ducker.restore()
-            self?.recorded(s, out)
+            if spared { self?.cancelled(s, out, opened: opened) } else { self?.recorded(s, out) }
         }
     }
 
@@ -121,7 +143,19 @@ import Cocoa
             default: .tooShort
             }
         }
+        if let rec, let out, firstDictation == nil { onRecorded(rec, out.seconds + out.tail, false) }
         if let rec { send(rec, s, into: .frontApp) }
+    }
+
+    /// Cancelled, maybe by mistake: nothing is sent, and it takes the last recording's place — if there is speech in it.
+    private func cancelled(_ s: Session, _ out: TakeOutput?, opened: Bool) {
+        guard let out else { return }
+        guard out.verdict(opened: opened) == .send, let data = out.read(), data.count <= AudioFile.maxBytes else {
+            return out.discard()
+        }
+        klog(String(format: "the cancelled recording (%.1fs) is kept in RAM as the last one", out.seconds))
+        onRecorded(Recording(data: data, uploadName: out.uploadName, seconds: s.seconds, origin: .mic, at: s.releasedAt),
+                   out.seconds + out.tail, true)
     }
 
     /// Where a dictation's text goes: the app in front, or — sent again from Kol's own window — the clipboard.
@@ -129,95 +163,109 @@ import Cocoa
 
     /// The words, then the text model if asked, then the destination.
     func send(_ rec: Recording, _ s: Session, into destination: Destination) {
-        transcriber.send(rec, for: s) { [weak self] raw, stt, key in self?.dictated(s, raw, stt: stt, key: key, into: destination) }
+        let at = rec.at, seconds = rec.seconds   // from here on only these: its audio must not wait in the line
+        transcriber.send(rec, for: s) { [weak self] raw, stt, key in self?.dictated(s, raw, at: at, seconds: seconds, stt: stt, key: key, into: destination) }
     }
 
-    private func dictated(_ s: Session, _ raw: String, stt: Double, key: String, into destination: Destination) {
+    private func dictated(_ s: Session, _ raw: String, at: Date, seconds: Double, stt: Double, key: String,
+                          into destination: Destination) {
         s.polishing()
         let t0 = now()
         // what is selected in Kol's own window is not what the user meant
-        Polish.run(raw, key: key, readSelection: destination == .frontApp, working: {
+        let selection: Polish.SelectionReader? = destination == .frontApp ? { [self] in readSelection($0) } : nil
+        Polish.run(raw, key: key, selection: selection, working: {
             notices.progress(.wakeWorking, for: s)
-        }) { [weak self] outcome in
-            guard let self else { return }
-            if s.gaveUp { return late(outcome, raw, s) }
-            s.end()
-            notices.hide(owner: s)
-            deliver(outcome, raw, s, into: destination)
-            notices.clearFailure()   // a request went through: an older error is no longer current
-            unsent.drop()            // and an older failed recording is no longer what the user wants
-            let total = now() - (s.stoppedAt ?? s.startedAt)
-            stats.latency = total
-            klog(String(format: "audio %.1fs | stt %.2fs | %@ %.2fs | total after release %.2fs",
-                        s.seconds, stt, outcome.label, now() - t0, total))
+        }) { [self] outcome in
+            if s.gaveUp { return late(outcome, raw, at: at, seconds: seconds) }
+            s.waitForTurn()
+            let ready = now()
+            // A request went through: an older error is no longer current, and an older failed recording is no longer what
+            // the user wants. One that failed since this batch began is: its words are still missing. A resend is the
+            // answer to its own failure.
+            let since = destination == .clipboard ? s.startedAt : line.batchStart(for: s)
+            let turn: DeliveryLine.Job = { [self] done in
+                notices.clearFailure(before: since)
+                unsent.drop(keptBefore: since)
+                s.end()
+                notices.hide(owner: s)
+                let total = now() - (s.stoppedAt ?? s.startedAt)
+                stats.latency = total
+                klog(String(format: "audio %.1fs | stt %.2fs | %@ %.2fs | waited its turn %.2fs | total after release %.2fs",
+                            s.seconds, stt, outcome.label, ready - t0, now() - ready, total))
+                deliver(outcome, raw, at: at, seconds: seconds, into: destination, done)
+            }
+            switch destination {
+            case .frontApp where outcome.onSelection:   // it replaces what is selected now: an older paste would replace it first
+                line.between(turn)
+                line.settle(s)
+            case .frontApp: line.settle(s, with: turn)
+            case .clipboard: line.between(turn)
+            }
         }
     }
 
-    private func deliver(_ outcome: PolishOutcome, _ raw: String, _ s: Session, into destination: Destination) {
+    /// The selected text, for a request on it. At once, not in turn: an older dictation still on its way would be pasted
+    /// over it. Never during a paste: it may take a ⌘C.
+    private func readSelection(_ found: @escaping (String?) -> Void) {
+        line.between { free in
+            Selection.read { selected in
+                free()
+                found(selected)
+            }
+        }
+    }
+
+    /// done: the clipboard and the app in front are free for the next one.
+    private func deliver(_ outcome: PolishOutcome, _ raw: String, at: Date, seconds: Double, into destination: Destination,
+                         _ done: @escaping () -> Void) {
         guard let text = outcome.text else {
             if case .wakeMissed(let miss) = outcome {
-                if miss == .failed(onSelection: false) { Paster.copy(raw) }   // what was said is not lost
+                if miss == .failed(onSelection: false) { insertion.leave(raw) }   // what was said is not lost
                 notices.show(miss.notice)
             }
-            return
+            return done()
         }
-        if let first = firstDictation { return first(text) }
+        if let first = firstDictation {
+            first(text)
+            return done()
+        }
+        if outcome.keptInHistory { history.add(text, at: at) }
+        Usage.add(words: Words.count(raw), seconds: seconds)
         switch destination {
         case .frontApp:
-            insert(text, outcome.style)
-            if case .words(_, .wakeOff) = outcome { notices.show(.wakeOff) }   // a missing paste says so after it
+            insertion.insert(text, outcome, done)
         case .clipboard:
             Paster.copy(text)
             notices.show(.resentCopied)
+            done()
         }
-        if outcome.keptInHistory { history.add(text) }
-        Usage.add(words: Words.count(raw), seconds: s.seconds)
     }
 
     /// The watchdog already gave up: never paste late — copy. (A second answer to a resent recording never gets
     /// here: the transcriber drops it.)
-    private func late(_ outcome: PolishOutcome, _ raw: String, _ s: Session) {
-        notices.clearFailure()   // "No answer" is no longer true
+    private func late(_ outcome: PolishOutcome, _ raw: String, at: Date, seconds: Double) {
+        if case .noAnswer = notices.failure?.failure { notices.clearFailure() }   // no longer true
         switch outcome {
         case .wakeMissed(.failed(onSelection: false)):
-            Paster.copy(raw)
-            notices.show(.wakeFailed(onSelection: false))
+            copyLate(raw, .wakeFailed(onSelection: false))
         case .wakeMissed:
             break
         default:
             guard let text = outcome.text else { return }
             if let first = firstDictation { return first(text) }   // the wizard's try waits for it
-            Paster.copy(text)
-            if outcome.keptInHistory { history.add(text) }
-            Usage.add(words: Words.count(raw), seconds: s.seconds)
-            notices.show(.lateResultCopied)
+            if outcome.keptInHistory { history.add(text, at: at) }
+            Usage.add(words: Words.count(raw), seconds: seconds)
+            copyLate(text, .lateResultCopied)
         }
     }
 
-    // MARK: - into the app
-
-    /// A text field under the caret → paste (with a space in front when needed). Surely no text field → it stays on
-    /// the clipboard for the user's own ⌘V. The field is read on its own queue, never on main (it runs the key tap).
-    private func insert(_ result: String, _ style: PolishOutcome.Style) {
-        let front = Target.front()
-        Target.queue.async {
-            let t = Target.inspect(front)
-            DispatchQueue.main.async { self.paste(result, style, into: t) }
+    /// Its place in the line is gone, but it must not take the clipboard from a paste in progress.
+    private func copyLate(_ text: String, _ notice: Notice) {
+        line.between { [self] done in
+            insertion.leave(text)
+            notices.show(notice)
+            done()
         }
-    }
-
-    private func paste(_ result: String, _ style: PolishOutcome.Style, into t: Target.Info) {
-        var text = result
-        if style == .dictated, Prefs.shared.chatNoPeriod, Tuning.chatApps.contains(t.app) { text = Spacing.withoutFinalPeriod(text) }
-        if t.kind == .notText {
-            Paster.copy(text)
-            klog("target: \(t.kind.rawValue) (\(t.role)) — copied instead of pasted")
-            return notices.show(.noTextField)
-        }
-        let lead = style == .replace ? "" : Spacing.lead(before: t.before, text: text)
-        klog("target: \(t.kind.rawValue) (\(t.role))\(lead.isEmpty ? "" : " +space")")
-        // Unclear target (not surely a text field): the ⌘V may land nowhere, so the result stays on the clipboard.
-        Paster.paste(lead + text, restore: t.kind == .text)
     }
 }
 
@@ -230,6 +278,14 @@ extension PolishOutcome {
         case .words: .dictated
         case .wake(_, let onSelection): onSelection ? .replace : .exact
         case .snippet, .wakeMissed: .exact
+        }
+    }
+
+    /// It is about the text that is selected (done, or not): its place is there, not after the older dictations.
+    var onSelection: Bool {
+        switch self {
+        case .wake(_, onSelection: true), .wakeMissed(.failed(onSelection: true)): true
+        default: false
         }
     }
 

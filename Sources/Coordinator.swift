@@ -9,6 +9,7 @@ import ServiceManagement
     private let notices = Notices()
     private let history = History()
     private let unsent = Unsent()
+    private let last = LastRecording()
     private let ducker = Ducker()
     private let microphone = Microphone()
     private let transcriber: Transcriber
@@ -40,9 +41,10 @@ import ServiceManagement
                            unsent: unsent, permissions: permissions, history: history, ducker: ducker)
         files = FileTranscription(capture: capture, notices: notices, transcriber: transcriber, reader: reader)
         mac = MacListening(microphone: microphone, capture: capture, notices: notices, transcriber: transcriber,
-                           permissions: permissions, reader: reader)
+                           permissions: permissions, reader: reader, history: history)
         transcriber.openKeyPlace = { [weak self] in self?.openKeyPlace() }
         notices.capturing = { [weak capture] in capture?.session }
+        notices.onItsWay = { [weak mic] in mic?.onItsWay }
         notices.onFailureChange = { [weak self] in
             guard let self else { return }
             status?.badge = notices.failure != nil
@@ -50,6 +52,10 @@ import ServiceManagement
         }
         unsent.onChange = { [weak self] in self?.refreshWindow() }
         history.onChange = { [weak self] in self?.refreshWindow() }
+        mic.onRecorded = { [weak last] rec, seconds, cancelled in last?.keep(rec, seconds: seconds, waits: cancelled) }
+        transcriber.onWaits = { [weak last] id, waits in last?.mark(id, waits: waits) }
+        last.onChange = { [weak self] in self?.refreshWindow() }
+        last.onFailure = { [weak self] detail in self?.notices.fail(.cantPlay, detail: detail) }
         capture.onChange = { [weak self] in self?.captureChanged() }
         permissions.onChange = { [weak self] in self?.permissionsChanged() }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
@@ -140,7 +146,7 @@ import ServiceManagement
 
     /// Inside the event tap: only the gestures' answer. What the intents do runs right after, outside the tap.
     private func key(_ event: KeyEvent) -> KeyAnswer {
-        let context = Gestures.Context(placing: notices.pill.isPlacing, cardShown: notices.card.isShown,
+        let context = Gestures.Context(placing: notices.pill.isPlacing, card: notices.card.title.map { $0 == .maybePasted ? .unasked : .asked } ?? .none,
                                        offered: files.isOffering)
         let (answer, intents) = gestures.handle(event, at: now(), context)
         if !intents.isEmpty { DispatchQueue.main.async { self.perform(intents) } }
@@ -179,6 +185,7 @@ import ServiceManagement
 
     private func captureChanged() {
         status?.recording = capture.session != nil
+        if capture.session != nil { last.stop() }   // before the mic opens: it would hear it
         syncGestures()
     }
 
@@ -197,10 +204,15 @@ import ServiceManagement
     /// Finder › Open With, Services, a file dropped on Kol.
     func transcribeFile(_ url: URL) { files.transcribe(url) }
 
-    /// The warning bar's button: the recording that could not be sent goes through its own pipeline again — the
-    /// same recording, so an answer that comes for both is delivered once (Transcriber).
+    /// The warning bar's button: the recording that could not be sent.
     private func resend() {
         guard capture.session == nil, let rec = unsent.take() else { return }   // during a recording: after it
+        resend(rec)
+    }
+
+    /// It goes through its own pipeline again — the same recording, so an answer that comes for both is delivered
+    /// once (Transcriber).
+    private func resend(_ rec: Recording) {
         let s = transcriber.upload(rec)
         klog("sending the kept recording again")
         notices.progress(.transcribing, for: s)
@@ -246,8 +258,21 @@ extension Coordinator: Controls {
     }
 
     func clearHistory() {
+        let texts = !history.entries.isEmpty
         history.clear()
-        notices.show(.historyCleared)
+        last.clear()
+        if case .mic? = unsent.recording?.origin { unsent.drop() }   // a dictation's audio, waiting to be sent again
+        notices.show(texts ? .historyCleared : .recordingDeleted)
+    }
+
+    var lastRecording: LastRecording.Info? { last.info }
+    func playLastRecording() { if capture.session == nil, !mic.isClosing { last.play() } }   // never into an open mic
+    func stopLastRecording() { last.stop() }
+    func sendLastRecording() {
+        guard capture.session == nil, let rec = last.toSend else { return }   // during a recording: after it
+        last.stop()
+        if unsent.recording == rec { unsent.drop() }   // the warning bar's too: sent once
+        resend(rec)
     }
 
     var stats: MicDictation.Stats { mic.stats }

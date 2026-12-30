@@ -29,9 +29,13 @@ enum Target {
     ]
 
     /// The decision, from what Accessibility reported (checked by `--selftest unit`).
-    static func classify(role: String, hasCaret: Bool, finder: Bool) -> Kind {
-        if hasCaret || textRoles.contains(role) { return .text }
-        if nonTextRoles.contains(role) || finder { return .notText }   // Finder and the desktop: no caret, no text
+    /// A caret alone proves nothing: Chromium reports one for a read-only page, a button or a slider, and Finder for its
+    /// file list (measured 2026-12-28). It only keeps such an element from being surely not text.
+    static func classify(role: String, editable: Bool, hasCaret: Bool, finder: Bool) -> Kind {
+        if textRoles.contains(role) { return .text }
+        if finder { return .notText }   // a name being edited there is a text field, by its role
+        if editable { return .text }
+        if nonTextRoles.contains(role), !hasCaret { return .notText }
         return .unknown
     }
 
@@ -43,9 +47,11 @@ enum Target {
         guard let el = focused() else { return Info(kind: finder ? .notText : .unknown, role: "none", before: nil, app: app) }
         let role = attr(el, kAXRoleAttribute) as? String ?? "?"
         let caret = selectedRange(el)
-        let kind = classify(role: role, hasCaret: caret != nil, finder: finder)
+        // Chromium's and Electron's word for an editor with a role of its own (it names the element itself too)
+        let editable = !textRoles.contains(role) && !finder && attr(el, "AXEditableAncestor") != nil
+        let kind = classify(role: role, editable: editable, hasCaret: caret != nil, finder: finder)
         var before: Character?
-        if kind == .text, let c = caret, c.location > 0, !terminals.contains(app) {
+        if kind != .notText, let c = caret, c.location > 0, !terminals.contains(app) {
             before = character(el, at: c.location - 1)
         }
         return Info(kind: kind, role: role, before: before, app: app)

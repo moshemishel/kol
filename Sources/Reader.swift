@@ -1,8 +1,9 @@
 import Cocoa
 
 /// A text to be read, not typed — an audio file's words, or what the Mac played — shown in the card. It is never
-/// pasted, never in the history or the word counter. Copied at once, unless Kol noticed the file by itself (then the
-/// card has a copy button and the clipboard is left alone); a file the user chose to bin goes to the Trash once it is text.
+/// pasted, never in the word counter; the Mac's text goes to the history (MacListening), a file's doesn't. Copied at once,
+/// unless Kol noticed the file by itself (then the clipboard is left alone: the card has a copy button); a file the user
+/// chose to bin goes to the Trash once it is text.
 @MainActor final class Reader {
     private let notices: Notices
 
@@ -23,6 +24,6 @@ import Cocoa
         notices.clearFailure()
         klog(String(format: "%@ %.1fs | stt %.2fs | %d chars%@", rec.origin.isMac ? "mac sound" : "file", rec.seconds, stt,
                     text.count, trash == nil ? "" : " | moved to the Trash"))
-        notices.read(text, title: CardTitle(fromMac: rec.origin.isMac, seconds: rec.seconds, note: note), copied: !auto)
+        notices.read(text, title: rec.origin.isMac ? .mac(seconds: rec.seconds, note: note) : .file(seconds: rec.seconds), copied: !auto)
     }
 }

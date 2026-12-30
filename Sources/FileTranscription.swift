@@ -14,7 +14,7 @@ import Cocoa
         self.reader = reader
     }
 
-    /// auto: Kol noticed the file itself (a copy button instead of a copy). trash: bin it once it is text.
+    /// auto: Kol noticed the file itself (the clipboard is left alone). trash: bin it once it is text.
     /// The file is read off the main thread: it can be 25 MB, and main also runs the key tap.
     func transcribe(_ url: URL, auto: Bool = false, trash: Bool = false) {
         guard AudioFile.isAccepted(url) else { return notices.show(.onlyAudioFiles) }

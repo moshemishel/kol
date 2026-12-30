@@ -46,6 +46,8 @@ import Cocoa
     private var panel = NSPanel()
     private let view = PillView()
     private(set) var owner: AnyObject?
+    /// What the pill goes back to instead of leaving, with its new owner; nil: nothing, it leaves.
+    var next: (() -> (kind: Kind, text: String, owner: AnyObject)?)?
     /// A show waiting to appear (a hold waits a moment, so a quick tap never flashes the pill), and what it will show.
     private var pending: DispatchWorkItem?
     private var waiting: (kind: Kind, text: String, shown: (() -> Void)?)?
@@ -165,6 +167,7 @@ import Cocoa
 
     func hide(owner: AnyObject? = nil) {
         if let owner, owner !== self.owner { return }
+        if !isPlacing, let n = next?() { return present(n.kind, text: n.text, owner: n.owner) }
         cancelTimers()
         self.owner = nil
         guard onScreen else { return }

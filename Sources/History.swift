@@ -1,11 +1,16 @@
 import Foundation
 
-/// The last week of dictations, at most 100: the final text and the time. No audio, no app names.
+/// The last week of texts, at most 100: dictations, and what the Mac played. The final text, the time and whether it
+/// came from the Mac; no audio, no app names.
 /// Stored in ~/Library/Application Support/Kol/ — the folder is readable by this user only (700)
 /// and excluded from backups, so a backup can never keep entries past their week. Main only; the file is written
 /// on a queue of its own.
 @MainActor final class History {
-    struct Entry: Codable { let at: Date; let text: String }
+    struct Entry: Codable {
+        var at: Date
+        let text: String
+        var fromMac: Bool? = nil   // optional: files written before it was kept (2026-12-28) don't have it
+    }
 
     static let maxAge: TimeInterval = 7 * 24 * 3600
     static let maxCount = 100
@@ -30,12 +35,23 @@ import Foundation
         prune()
     }
 
-    func add(_ text: String) {
+    /// at: when it was recorded. An answer that comes late still goes to its own place.
+    func add(_ text: String, at: Date, fromMac: Bool = false) {
         guard Prefs.shared.keepHistory else { return }
-        entries.insert(Entry(at: Date(), text: text), at: 0)
+        entries = History.inserting(Entry(at: at, text: text, fromMac: fromMac ? true : nil), into: entries)
         trim()
         save()
         onChange()
+    }
+
+    /// In its place by time, newest first. A time is also the entry's identity (the page's rows), and the file keeps whole
+    /// seconds: of two with the same time, the one added later gets a hair more.
+    nonisolated static func inserting(_ e: Entry, into entries: [Entry]) -> [Entry] {
+        var e = e
+        while entries.contains(where: { $0.at == e.at }) { e.at += 0.001 }
+        var out = entries
+        out.insert(e, at: entries.firstIndex { $0.at < e.at } ?? entries.count)
+        return out
     }
 
     /// Entries grouped by calendar day, in the order they come (newest day first).
@@ -63,15 +79,21 @@ import Foundation
     }
 
     private func trim() {
-        let cutoff = Date().addingTimeInterval(-History.maxAge)
-        entries = Array(entries.filter { $0.at > cutoff }.prefix(History.maxCount))
+        entries = History.trimmed(entries, now: Date())
+    }
+
+    /// The last week, and the newest of it when there are more than a hundred.
+    static func trimmed(_ entries: [Entry], now: Date) -> [Entry] {
+        let cutoff = now.addingTimeInterval(-History.maxAge)
+        return Array(entries.filter { $0.at > cutoff }.prefix(History.maxCount))
     }
 
     private func load() {
         guard let d = try? Data(contentsOf: url) else { return }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
-        entries = (try? dec.decode([Entry].self, from: d)) ?? []
+        let saved = (try? dec.decode([Entry].self, from: d)) ?? []
+        entries = saved.reversed().reduce([]) { History.inserting($1, into: $0) }   // two in one second: told apart again
     }
 
     private func save() {
